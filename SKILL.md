@@ -18,6 +18,22 @@ A good target is a promise the code makes, where a break harms users and tests r
 
 Pick the tool that answers the question at the lowest cost: a model checker, a proof assistant, an SMT-backed verifier, or another tool. Whether events can happen in a bad order usually suits a model checker over a small model of the design, and TLA+ is the default for that in any language. Whether the code itself behaves for every input, as with memory safety, overflow, or a data-structure invariant, usually suits a verifier that runs on the code. If no verifier runs on this language, say so, and test the real code with generated inputs, not a hand model of the function. A property that must hold at every size, where a bound is not enough, can need a proof. Prefer a tool that the repo's developers can install and run, and tell the user why you chose it.
 
+### A TLA+ model is checked with everystate
+
+Check a TLA+ model with everystate, a model checker that reads TLC's `.cfg` files and takes TLC's command line, and needs no Java. Pin it in the repo with the repo's own tooling. Take its options, exit codes and trace format from `everystate --help` and `everystate conform -help` of the pinned version, not from memory: it can ignore an option that it does not know, without a message. Do not install Java for the check. If everystate cannot run the model, report a blocker.
+
+When you write the model:
+
+- Model what goes wrong, not only the intended path: lost and repeated messages, timeouts, crashes and retries. A read and a later write are two actions, unless a lock or a transaction in the code makes them one.
+- Check a type invariant first. It catches mistakes in the model. State a promise of the form "never" as an `INVARIANT`. State a promise of the form "eventually" as a `PROPERTY`: it needs fairness in the specification, and you check it without `SYMMETRY`, which can hide its violation without a warning.
+- Keep the model finite with constants in the `.cfg`, or with a `CONSTRAINT` on the model's own variables. Do not bound it through the checker's internals, such as `TLCGet("level")`: checkers count them differently, and the verdict can change.
+- Keep each broken variant as a second `.cfg`, with a constant that switches the guard off. The one command runs them all: the real configuration must pass, and each broken one must fail on its own property. Rerun it after every upgrade of everystate.
+
+A pass says that the model keeps the promise. It does not say that the code behaves like the model. Before you report a counterexample as a bug, replay it against the real code, one step for each action. In the generated skill and in the hand-off, say what ties the model to the code. The strongest tie is trace conformance: the code logs each step of the model where the step takes effect, in order, under the model's names, and `everystate conform` checks a recorded run against the model. It adds logging to product code, so propose it and wait for the user. When you set it up, log the variables that the promise is about, record the runs with a test that exercises the failures, show that it rejects a run of a broken variant, and when a run does not match, correct the logging or the model and do not loosen the match. If no such check exists, write that nothing checks the code against the model.
+
+`/statechart`, named below, checks with Java TLC, which it installs itself, unless the environment variables `TLA2TOOLS` and `JAVA` point it at everystate. Print both before you run it. If one is empty, do not run it: say so, and read everystate's own output. Write the rules of this section that a later change of the model must keep into the generated skill.
+
+
 ## What makes it good
 
 - **True to the code.** Every part of the model or proof points to code that a reviewer can open. What the verification treats as one indivisible step is one indivisible step in the code. Names come from this repo.
