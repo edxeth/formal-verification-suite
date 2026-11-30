@@ -1,12 +1,11 @@
 #!/bin/sh
 # Checks the installed statechart skill against everystate: runs statechart's own test corpus
-# through ~/.local/bin/everystate-java with the global pin, and compares every chart and report
+# through ~/.local/bin/everystate-java with the global everystate, and compares every chart and report
 # with the ones recorded from Java TLC. Run after a statechart update or an everystate upgrade.
-# Needs everystate's source at the global pin's version (the npm package lacks the script).
+# Needs everystate's source at the global everystate's version (the npm package lacks the script).
 set -eu
-# shellcheck disable=SC2016 # the pattern matches the literal text $HOME in the stand-in
-version=$(sed -n 's|^global="\$HOME/.local/bin/everystate-\(.*\)"$|\1|p' "$HOME/.local/bin/everystate-java")
-[ -n "$version" ] || { echo "statechart-everystate-check: no global everystate pin found in ~/.local/bin/everystate-java" >&2; exit 2; }
+version=$("$HOME/.local/bin/everystate" --version | sed -n 's/^everystate \([0-9][^ ]*\).*/\1/p')
+[ -n "$version" ] || { echo "statechart-everystate-check: cannot read the version of ~/.local/bin/everystate" >&2; exit 2; }
 src="$HOME/.local/share/everystate-src"
 if [ ! -d "$src/.git" ]; then git clone -q https://github.com/mattzcarey/everystate "$src"; fi
 git -C "$src" fetch -q --tags
