@@ -9,13 +9,13 @@ The owner reads no changelogs and no skills, so you decide what is safe, test it
 
 ## 1. everystate
 
-1. `npm view everystate version`. If it equals `everystate.globalPin` in `upstream.json`, this part is no change.
+1. `npm view everystate version`. If it equals the version in the `global=` line of `bin/everystate-java`, this part is no change.
 2. Read the changelog entries after the pin: `curl -sL https://raw.githubusercontent.com/mattzcarey/everystate/main/CHANGELOG.md`. Upgrade when an entry fixes a wrong result (a missed or false violation, a wrong state count or exit status) or changes the `java` stand-in, `conform`, the command line or anything statechart reads. When every entry says results are unchanged, report the release as optional and upgrade only if the owner asks.
 3. To upgrade to version V:
    - Download and verify: compare `npm view everystate@V dist.integrity` with `sha512-` plus the base64 SHA-512 of `https://registry.npmjs.org/everystate/-/everystate-V.tgz`. Install `package/native/linux-x64/everystate` with `install -m 755` as `~/.local/bin/everystate-V`.
    - Set `global="$HOME/.local/bin/everystate-V"` in `bin/everystate-java`. Change only the `export TLA2TOOLS=` line of `~/.zshenv` to that path, with `sed -i`; never print that file.
    - Run `zsh -c statechart-everystate-check`. It must print `{"pass":33,"fail":0}`. Otherwise restore both lines, delete the new binary, and stop with the failing case names.
-   - Then delete the old `~/.local/bin/everystate-<old>`, set `globalPin` and `binary` in `upstream.json`, and commit.
+   - Then delete the old `~/.local/bin/everystate-<old>` and commit.
 4. List the repositories that pin an older everystate: `grep -H '"everystate"' ~/projects/*/package.json`. Do not change them. Tell the owner they keep working on their own pin, and that upgrading one means `bun add -d -E everystate@V`, that repository's lockfile rules, and its model check, where the real configuration must pass and every broken variant must still fail.
 
 ## 2. statechart and maintain-formal-verification-skill (skills CLI)

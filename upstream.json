@@ -1,10 +1,4 @@
 {
-  "everystate": {
-    "package": "everystate (npm)",
-    "globalPin": "0.4.4",
-    "binary": "~/.local/bin/everystate-0.4.4",
-    "note": "Global pin for the statechart stand-in when the spec's repository pins none. Repositories pin their own version."
-  },
   "create-formal-verification-skill": {
     "managedBy": "this repository (fork)",
     "upstreamRepo": "cursor/plugins",
