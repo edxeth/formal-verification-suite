@@ -10,12 +10,12 @@
     "managedBy": "skills CLI (global)",
     "upstreamRepo": "cursor/plugins",
     "upstreamPath": "harness/pstack/claude-code/skills/statechart",
-    "installedCommit": "4d5593ed7f5d978ab643800443aad3d8c131d289"
+    "lastUpstreamChange": "4d5593ed7f5d978ab643800443aad3d8c131d289"
   },
   "maintain-formal-verification-skill": {
     "managedBy": "skills CLI (global)",
     "upstreamRepo": "cursor/plugins",
     "upstreamPath": "harness/pstack/claude-code/skills/maintain-formal-verification-skill",
-    "installedCommit": "7b353f78f6ec193bdbe48ed8059444eb09b6878e"
+    "lastUpstreamChange": "7b353f78f6ec193bdbe48ed8059444eb09b6878e"
   }
 }

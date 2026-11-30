@@ -1,20 +1,49 @@
 #!/bin/sh
-# Checks the installed statechart skill against everystate: runs statechart's own test corpus
-# through ~/.local/bin/everystate-java with the fallback everystate, and compares every chart and report
-# with the ones recorded from Java TLC. Run after a statechart update or an everystate upgrade.
-# Needs everystate's source at the fallback everystate's version (the npm package lacks the script).
+# Checks an everystate binary against the installed statechart skill.
+# 1. statechart's own test corpus, run with that binary standing in for Java, every chart and report
+#    compared with the ones recorded from Java TLC. The comparison script is everystate's own gate,
+#    taken from a clean export of the binary's release tag. Every corpus case must pass.
+# 2. For the fallback binary: one ordinary statechart run through ~/.local/bin/everystate-java on a spec
+#    outside any repository must run that binary.
+# usage: statechart-everystate-check [BINARY]   (default: ~/.local/share/everystate/everystate)
 set -eu
+fail() {
+  echo "statechart-everystate-check: $*" >&2
+  exit 1
+}
 fallback="$HOME/.local/share/everystate/everystate"
-version=$("$fallback" --version | sed -n 's/^everystate \([0-9][^ ]*\).*/\1/p')
-[ -n "$version" ] || { echo "statechart-everystate-check: cannot read the version of $fallback" >&2; exit 2; }
+candidate=$(realpath "${1:-$fallback}")
+version=$("$candidate" --version | sed -n 's/^everystate \([0-9][^ ]*\).*/\1/p')
+[ -n "$version" ] || fail "cannot read the version of $candidate"
+statechart="$HOME/.agents/skills/statechart/scripts"
+expected=$(find "$statechart/test/corpus" -mindepth 1 -maxdepth 1 -type d | wc -l)
+[ "$expected" -gt 0 ] || fail "no corpus cases in $statechart/test/corpus"
+
 src="$HOME/.local/share/everystate-src"
-if [ ! -d "$src/.git" ]; then git clone -q https://github.com/mattzcarey/everystate "$src"; fi
-git -C "$src" fetch -q --tags
-git -C "$src" checkout -q "v$version"
-script="$src/scripts/gates/statechart-corpus.mjs"
-[ -f "$script" ] || script="$src/scripts/statechart-corpus.mjs"
-[ -f "$script" ] || { echo "statechart-everystate-check: no statechart-corpus.mjs in $src at v$version" >&2; exit 2; }
+[ -d "$src/.git" ] || git clone -q https://github.com/mattzcarey/everystate "$src"
+git -C "$src" rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null || git -C "$src" fetch -q --tags
+git -C "$src" rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null || fail "no tag v$version in $src"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cd "$work"
-TMPDIR="$work" EVERYSTATE_JAVA_CMD="$HOME/.local/bin/everystate-java" node "$script" "$HOME/.agents/skills/statechart/scripts"
+mkdir "$work/gate"
+git -C "$src" archive "v$version" scripts | tar -x -C "$work/gate"
+script="$work/gate/scripts/gates/statechart-corpus.mjs"
+[ -f "$script" ] || script="$work/gate/scripts/statechart-corpus.mjs"
+[ -f "$script" ] || fail "no statechart-corpus.mjs at v$version"
+
+result=$(cd "$work" && env -u EVERYSTATE_BIN TMPDIR="$work" EVERYSTATE_JAVA_CMD="$candidate java" node "$script" "$statechart" | tail -1)
+echo "corpus, everystate $version: $result (expected $expected cases)"
+[ "$result" = "{\"pass\":$expected,\"fail\":0}" ] || fail "the corpus did not pass in full"
+
+if [ "$candidate" = "$(realpath "$fallback")" ]; then
+  mkdir "$work/smoke"
+  cp "$statechart/test/corpus/Login/Login.tla" "$statechart/test/corpus/Login/Login.cfg" "$work/smoke/"
+  (cd "$work" && TMPDIR="$work" JAVA="$HOME/.local/bin/everystate-java" TLA2TOOLS="$fallback" \
+    "$statechart/statechart" "$work/smoke/Login.tla" --out "$work/smoke/out" >/dev/null 2>&1) || true
+  engine=$(head -1 "$work/smoke/out/tlc.out" 2>/dev/null || true)
+  echo "stand-in outside a repository: $engine"
+  case "$engine" in *"(everystate $version)"*) ;; *) fail "the stand-in did not run the fallback everystate $version" ;; esac
+else
+  echo "stand-in check skipped: $candidate is not the fallback"
+fi
+echo "ok"
