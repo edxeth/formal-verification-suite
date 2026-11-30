@@ -11,11 +11,13 @@ The owner reads neither changelogs nor skills: you judge what is safe, prove it,
 
 Compare npm's latest release with the fallback everystate (`~/.local/share/everystate/everystate --version`), which statechart uses outside a repository pin. Upgrade when a release after the pin fixes a wrong result (a missed or false violation, a wrong state count or exit status) or changes what statechart or the stand-in relies on, such as the `java` stand-in or the command line. Report a release whose entries keep results unchanged as optional.
 
-An upgrade replaces that file with the integrity-checked npm binary, keeping the old one aside. It is done when `statechart-everystate-check` prints `{"pass":33,"fail":0}` in a fresh zsh; otherwise the old binary returns. Nothing in this repository changes for an upgrade. Repositories keep their own pins: list the ones behind, and how to bring one up (the pin bump, that repository's lockfile rules, and its model check, where the real configuration passes and every broken variant fails).
+An upgrade first checks the integrity-checked npm binary as a candidate with `statechart-everystate-check <candidate>`; only when that ends `ok` does the candidate replace the fallback, and then the check runs once more without an argument and must end `ok`, else the old binary returns. Nothing in this repository changes for an upgrade.
+
+Repositories keep their own pins. Every run, compare each repository pin (`~/projects/*/package.json`) with the changelog: a pin older than a release that fixed a wrong result is **affected**, even when the fallback needs no upgrade. Report affected pins first, with the fix that matters, and how to bring one up (the pin bump, that repository's lockfile rules, and its model check, where the real configuration passes and every broken variant fails).
 
 ## statechart and maintain-formal-verification-skill
 
-Compare upstream with `installedCommit` and read the change. Hold when a statechart change touches how it finds or runs Java or TLC: the stand-in may need work first. Otherwise update through the skills CLI with the old folder backed up. Done when `skills-sync check -g` reports no collisions and no drift and, for statechart, the corpus check is green; on any failure the backup returns.
+Compare upstream with `lastUpstreamChange` and read the change. Hold when a statechart change touches how it finds or runs Java or TLC: the stand-in may need work first. Otherwise update through the skills CLI with both the old folder and its entry in the skills CLI lock file backed up. Done when `skills-sync check -g` reports no collisions and no drift and, for statechart, `statechart-everystate-check` ends `ok`; on any failure both the folder and the lock entry return.
 
 ## create-formal-verification-skill
 
