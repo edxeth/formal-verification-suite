@@ -1,28 +1,41 @@
 #!/usr/bin/env node
 // Stand-in for java, used by the statechart skill: JAVA in ~/.zshenv and ~/.config/uwsm/env points here,
 // so statechart runs everystate instead of Java TLC and SANY. Which everystate:
-//  - the spec is inside a repository (the nearest folder with .git, found from the spec folder's real path)
-//    whose package.json declares everystate: that repository's installed copy, and only when its installed
-//    version equals the declared one and it has a native binary for this machine; otherwise stop with an error;
-//  - otherwise (no repository, or a repository that declares no everystate): the fallback
+//  - the spec is inside a repository (the nearest folder with .git, from the spec folder's real path) and a
+//    package.json between the spec and that folder declares everystate (dependencies, optionalDependencies or
+//    devDependencies): the copy that Node would resolve from that package (the nearest node_modules/everystate
+//    up to the repository root), and only when its package version, the declared version and its native
+//    binary's own --version all agree; any other state stops with an error naming the file to fix;
+//  - otherwise (no repository, or none of its package.json files declares everystate): the fallback
 //    ~/.local/share/everystate/everystate, kept off PATH on purpose.
-// statechart passes the spec's folder as -DTLA-Library=<absolute folder> on every java run.
+// statechart passes the spec's folder as exactly one -DTLA-Library=<absolute folder> on every java run.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const args = process.argv.slice(2);
-const fallback = path.join(os.homedir(), ".local/share/everystate/everystate");
+const executable = process.platform === "win32" ? "everystate.exe" : "everystate";
+const fallback = path.join(os.homedir(), ".local/share/everystate", executable);
 
 function fail(message) {
   console.error(`everystate-java: ${message}`);
   process.exit(2);
 }
 
+function readManifest(file) {
+  const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    fail(`cannot parse ${file}: ${error.message}`);
+  }
+}
+
 function specFolder() {
   const values = args.filter((a) => a.startsWith("-DTLA-Library=")).map((a) => a.slice("-DTLA-Library=".length));
-  if (values.length !== 1) return null;
+  if (values.length > 1) fail(`expected one -DTLA-Library= argument, got ${values.length}`);
+  if (values.length === 0) return null;
   try {
     return fs.realpathSync(path.resolve(values[0]));
   } catch {
@@ -37,47 +50,61 @@ function repositoryRoot(folder) {
   }
 }
 
-function declaredVersion(manifest) {
-  const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-  return pkg.devDependencies?.everystate ?? pkg.dependencies?.everystate ?? null;
-}
-
-function repositoryPin(folder, root) {
+function declaration(folder, root) {
   for (let dir = folder; ; dir = path.dirname(dir)) {
     const manifest = path.join(dir, "package.json");
     if (fs.existsSync(manifest)) {
-      const declared = declaredVersion(manifest);
-      if (declared !== null) return { dir, declared };
+      const pkg = readManifest(manifest);
+      for (const field of ["dependencies", "optionalDependencies", "devDependencies"]) {
+        const value = pkg[field]?.everystate;
+        if (value !== undefined) return { dir, manifest, field, declared: value };
+      }
     }
     if (dir === root) return null;
   }
 }
 
-function pinnedBinary({ dir, declared }) {
-  if (!/^\d+\.\d+\.\d+/.test(declared)) {
-    fail(`${dir}/package.json declares everystate as "${declared}"; pin an exact version`);
+function installedCopy(from, root) {
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    const manifest = path.join(dir, "node_modules/everystate/package.json");
+    if (fs.existsSync(manifest)) return { dir: path.join(dir, "node_modules/everystate"), manifest };
+    if (dir === root) return null;
   }
-  const installedManifest = path.join(dir, "node_modules/everystate/package.json");
-  if (!fs.existsSync(installedManifest)) {
-    fail(`${dir}/package.json pins everystate ${declared}, but it is not installed there; run the repository's install (for example bun install)`);
+}
+
+function pinnedBinary(pin, root) {
+  if (typeof pin.declared !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pin.declared)) {
+    fail(`${pin.manifest} declares everystate as ${JSON.stringify(pin.declared)} in ${pin.field}; pin an exact version`);
   }
-  const installed = JSON.parse(fs.readFileSync(installedManifest, "utf8")).version;
-  if (installed !== declared) {
-    fail(`${dir}/package.json pins everystate ${declared}, but node_modules holds ${installed}; run the repository's install`);
+  if (process.env.EVERYSTATE_BINARY) {
+    fail("EVERYSTATE_BINARY is set; unset it so that the repository's pin decides which everystate runs");
   }
-  const binary = path.join(dir, "node_modules/everystate/native", `${process.platform}-${process.arch}`, "everystate");
+  const copy = installedCopy(pin.dir, root);
+  if (copy === null) {
+    fail(`${pin.manifest} pins everystate ${pin.declared}, but no node_modules/everystate is installed for it; run the repository's install (for example bun install)`);
+  }
+  const installed = readManifest(copy.manifest).version;
+  if (installed !== pin.declared) {
+    fail(`${pin.manifest} pins everystate ${pin.declared}, but ${copy.manifest} is ${installed}; run the repository's install`);
+  }
+  const binary = path.join(copy.dir, "native", `${process.platform}-${process.arch}`, executable);
   try {
     fs.accessSync(binary, fs.constants.X_OK);
   } catch {
-    fail(`everystate ${installed} in ${dir} has no runnable native binary for ${process.platform}-${process.arch}`);
+    fail(`everystate ${installed} in ${copy.dir} has no runnable native binary for ${process.platform}-${process.arch}`);
+  }
+  const probe = spawnSync(binary, ["--version"], { encoding: "utf8" });
+  const reported = /^everystate (\S+)/.exec(probe.stdout ?? "")?.[1];
+  if (probe.status !== 0 || reported !== pin.declared) {
+    fail(`${binary} reports ${reported ?? "no version"}, but ${pin.manifest} pins ${pin.declared}; reinstall the repository's packages`);
   }
   return binary;
 }
 
 const folder = specFolder();
 const root = folder === null ? null : repositoryRoot(folder);
-const pin = root === null ? null : repositoryPin(folder, root);
-const binary = pin === null ? fallback : pinnedBinary(pin);
+const pin = root === null ? null : declaration(folder, root);
+const binary = pin === null ? fallback : pinnedBinary(pin, root);
 const result = spawnSync(binary, ["java", ...args], { stdio: "inherit" });
 if (result.error) fail(`cannot run ${binary}: ${result.error.message}`);
 if (result.signal) process.kill(process.pid, result.signal);

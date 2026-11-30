@@ -2,9 +2,10 @@
 # Checks an everystate binary against the installed statechart skill.
 # 1. statechart's own test corpus, run with that binary standing in for Java, every chart and report
 #    compared with the ones recorded from Java TLC. The comparison script is everystate's own gate,
-#    taken from a clean export of the binary's release tag. Every corpus case must pass.
-# 2. For the fallback binary: one ordinary statechart run through ~/.local/bin/everystate-java on a spec
-#    outside any repository must run that binary.
+#    taken from a clean export of the binary's release tag. Every case must pass and the runner must exit 0.
+# 2. For the fallback binary: one ordinary statechart run through ~/.local/bin/everystate-java on a spec in
+#    a fresh folder under /tmp, outside any repository, must exit 0 and name that binary's version. JAVA and
+#    TLA2TOOLS are set for this run, so it checks the stand-in, not the environment of a pi session.
 # usage: statechart-everystate-check [BINARY]   (default: ~/.local/share/everystate/everystate)
 set -eu
 fail() {
@@ -13,7 +14,8 @@ fail() {
 }
 fallback="$HOME/.local/share/everystate/everystate"
 candidate=$(realpath "${1:-$fallback}")
-version=$("$candidate" --version | sed -n 's/^everystate \([0-9][^ ]*\).*/\1/p')
+version_line=$("$candidate" --version) || fail "$candidate --version failed"
+version=$(printf '%s\n' "$version_line" | sed -n 's/^everystate \([0-9][^ ]*\).*/\1/p')
 [ -n "$version" ] || fail "cannot read the version of $candidate"
 statechart="$HOME/.agents/skills/statechart/scripts"
 expected=$(find "$statechart/test/corpus" -mindepth 1 -maxdepth 1 -type d | wc -l)
@@ -23,7 +25,7 @@ src="$HOME/.local/share/everystate-src"
 [ -d "$src/.git" ] || git clone -q https://github.com/mattzcarey/everystate "$src"
 git -C "$src" rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null || git -C "$src" fetch -q --tags
 git -C "$src" rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null || fail "no tag v$version in $src"
-work=$(mktemp -d)
+work=$(mktemp -d /tmp/statechart-everystate-check.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/gate"
 git -C "$src" archive "v$version" scripts | tar -x -C "$work/gate"
@@ -31,17 +33,33 @@ script="$work/gate/scripts/gates/statechart-corpus.mjs"
 [ -f "$script" ] || script="$work/gate/scripts/statechart-corpus.mjs"
 [ -f "$script" ] || fail "no statechart-corpus.mjs at v$version"
 
-result=$(cd "$work" && env -u EVERYSTATE_BIN TMPDIR="$work" EVERYSTATE_JAVA_CMD="$candidate java" node "$script" "$statechart" | tail -1)
-echo "corpus, everystate $version: $result (expected $expected cases)"
-[ "$result" = "{\"pass\":$expected,\"fail\":0}" ] || fail "the corpus did not pass in full"
+# The corpus script pastes EVERYSTATE_JAVA_CMD into a shell script, so give it a fixed path and pass the
+# candidate through the environment, quoted, instead of pasting its path.
+# shellcheck disable=SC2016 # the generated script expands these, not this one
+printf '#!/bin/sh\nexec "$EVERYSTATE_CANDIDATE" java "$@"\n' >"$work/java-candidate"
+chmod 755 "$work/java-candidate"
+status=0
+(cd "$work" && env -u EVERYSTATE_BIN -u EVERYSTATE_BINARY TMPDIR="$work" EVERYSTATE_CANDIDATE="$candidate" \
+  EVERYSTATE_JAVA_CMD="$work/java-candidate" node "$script" "$statechart") >"$work/corpus.out" 2>&1 || status=$?
+summary=$(tail -1 "$work/corpus.out")
+echo "corpus, everystate $version: $summary (expected $expected cases, exit $status)"
+if [ "$status" -ne 0 ] || [ "$summary" != "{\"pass\":$expected,\"fail\":0}" ]; then
+  grep -v '^{' "$work/corpus.out" | head -40 >&2 || true
+  fail "the corpus did not pass in full"
+fi
 
 if [ "$candidate" = "$(realpath "$fallback")" ]; then
   mkdir "$work/smoke"
   cp "$statechart/test/corpus/Login/Login.tla" "$statechart/test/corpus/Login/Login.cfg" "$work/smoke/"
-  (cd "$work" && TMPDIR="$work" JAVA="$HOME/.local/bin/everystate-java" TLA2TOOLS="$fallback" \
-    "$statechart/statechart" "$work/smoke/Login.tla" --out "$work/smoke/out" >/dev/null 2>&1) || true
+  status=0
+  (cd "$work/smoke" && env -u EVERYSTATE_BINARY TMPDIR="$work" JAVA="$HOME/.local/bin/everystate-java" TLA2TOOLS="$fallback" \
+    "$statechart/statechart" "$work/smoke/Login.tla" --out "$work/smoke/out") >"$work/smoke.out" 2>&1 || status=$?
   engine=$(head -1 "$work/smoke/out/tlc.out" 2>/dev/null || true)
-  echo "stand-in outside a repository: $engine"
+  echo "stand-in outside a repository: $engine (exit $status)"
+  if [ "$status" -ne 0 ]; then
+    tail -20 "$work/smoke.out" >&2
+    fail "the ordinary statechart run failed"
+  fi
   case "$engine" in *"(everystate $version)"*) ;; *) fail "the stand-in did not run the fallback everystate $version" ;; esac
 else
   echo "stand-in check skipped: $candidate is not the fallback"
