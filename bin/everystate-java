@@ -1,0 +1,28 @@
+#!/bin/sh
+# Stand-in for java, used by the statechart skill (TLA2TOOLS and JAVA in ~/.zshenv):
+# runs everystate instead of Java TLC/SANY.
+# Which everystate: EVERYSTATE_BIN if set; else the one the spec's repository pins in
+# node_modules (statechart passes the spec's folder as -DTLA-Library=); else the global pin.
+global="$HOME/.local/bin/everystate-0.4.4"
+bin="${EVERYSTATE_BIN:-}"
+if [ -z "$bin" ]; then
+  case "$(uname -m)" in
+    x86_64) plat=linux-x64 ;;
+    aarch64 | arm64) plat=linux-arm64 ;;
+    *) plat="" ;;
+  esac
+  dir=""
+  for arg in "$@"; do
+    case "$arg" in -DTLA-Library=*) dir="${arg#-DTLA-Library=}" ;; esac
+  done
+  while [ -n "$plat" ] && [ -n "$dir" ] && [ "$dir" != "/" ]; do
+    candidate="$dir/node_modules/everystate/native/$plat/everystate"
+    if [ -x "$candidate" ]; then
+      bin="$candidate"
+      break
+    fi
+    [ -e "$dir/.git" ] && break
+    dir=$(dirname "$dir")
+  done
+fi
+exec "${bin:-$global}" java "$@"

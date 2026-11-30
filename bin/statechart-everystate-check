@@ -1,0 +1,20 @@
+#!/bin/sh
+# Checks the installed statechart skill against everystate: runs statechart's own test corpus
+# through ~/.local/bin/everystate-java with the global pin, and compares every chart and report
+# with the ones recorded from Java TLC. Run after a statechart update or an everystate upgrade.
+# Needs everystate's source at the global pin's version (the npm package lacks the script).
+set -eu
+# shellcheck disable=SC2016 # the pattern matches the literal text $HOME in the stand-in
+version=$(sed -n 's|^global="\$HOME/.local/bin/everystate-\(.*\)"$|\1|p' "$HOME/.local/bin/everystate-java")
+[ -n "$version" ] || { echo "statechart-everystate-check: no global everystate pin found in ~/.local/bin/everystate-java" >&2; exit 2; }
+src="$HOME/.local/share/everystate-src"
+if [ ! -d "$src/.git" ]; then git clone -q https://github.com/mattzcarey/everystate "$src"; fi
+git -C "$src" fetch -q --tags
+git -C "$src" checkout -q "v$version"
+script="$src/scripts/gates/statechart-corpus.mjs"
+[ -f "$script" ] || script="$src/scripts/statechart-corpus.mjs"
+[ -f "$script" ] || { echo "statechart-everystate-check: no statechart-corpus.mjs in $src at v$version" >&2; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+TMPDIR="$work" EVERYSTATE_JAVA_CMD="$HOME/.local/bin/everystate-java" node "$script" "$HOME/.agents/skills/statechart/scripts"

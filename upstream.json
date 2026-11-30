@@ -1,0 +1,27 @@
+{
+  "everystate": {
+    "package": "everystate (npm)",
+    "globalPin": "0.4.4",
+    "binary": "~/.local/bin/everystate-0.4.4",
+    "note": "Global pin for the statechart stand-in when the spec's repository pins none. Repositories pin their own version."
+  },
+  "create-formal-verification-skill": {
+    "managedBy": "this repository (fork)",
+    "upstreamRepo": "cursor/plugins",
+    "upstreamPath": "pstack/skills/create-formal-verification-skill/SKILL.md",
+    "baseCommit": "34b1b7c96f09f81a21a6c78f65b7833f7dcb5b24",
+    "note": "baseCommit is the last upstream commit that changed upstreamPath and is merged into skills/create-formal-verification-skill/SKILL.md."
+  },
+  "statechart": {
+    "managedBy": "skills CLI (global)",
+    "upstreamRepo": "cursor/plugins",
+    "upstreamPath": "harness/pstack/claude-code/skills/statechart",
+    "installedCommit": "4d5593ed7f5d978ab643800443aad3d8c131d289"
+  },
+  "maintain-formal-verification-skill": {
+    "managedBy": "skills CLI (global)",
+    "upstreamRepo": "cursor/plugins",
+    "upstreamPath": "harness/pstack/claude-code/skills/maintain-formal-verification-skill",
+    "installedCommit": "7b353f78f6ec193bdbe48ed8059444eb09b6878e"
+  }
+}
