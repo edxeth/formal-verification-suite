@@ -9,6 +9,10 @@
 //  - otherwise (no repository, or none of its package.json files declares everystate): the fallback
 //    ~/.local/share/everystate/everystate, kept off PATH on purpose.
 // statechart passes the spec's folder as exactly one -DTLA-Library=<absolute folder> on every java run.
+// `everystate-java --which FOLDER` runs no model check: it prints the path of the everystate that a java run for a
+// spec in FOLDER would use, by the same rule, or stops the same way. For a pinned repository that means it runs the
+// pinned binary's --version to verify it. implicit-to-explicit's ledger runs the printed binary's own command line
+// (simulation), so that its try and statechart's runs use one engine.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -24,11 +28,29 @@ function fail(message) {
 }
 
 function readManifest(file) {
-  const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  let text;
   try {
-    return JSON.parse(text);
+    text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.message}`);
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
   } catch (error) {
     fail(`cannot parse ${file}: ${error.message}`);
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) fail(`${file} is not a JSON object`);
+  return value;
+}
+
+// Whether a directory entry exists. An existing entry whose target cannot be read (a dangling symlink, no permission)
+// counts as present, so readManifest refuses it; existsSync would report it absent and the pick would fall through.
+function present(file) {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+  } catch (error) {
+    fail(`cannot check ${file}: ${error.message}`);
   }
 }
 
@@ -53,7 +75,7 @@ function repositoryRoot(folder) {
 function declaration(folder, root) {
   for (let dir = folder; ; dir = path.dirname(dir)) {
     const manifest = path.join(dir, "package.json");
-    if (fs.existsSync(manifest)) {
+    if (present(manifest)) {
       const pkg = readManifest(manifest);
       for (const field of ["dependencies", "optionalDependencies", "devDependencies"]) {
         const value = pkg[field]?.everystate;
@@ -67,7 +89,7 @@ function declaration(folder, root) {
 function installedCopy(from, root) {
   for (let dir = from; ; dir = path.dirname(dir)) {
     const manifest = path.join(dir, "node_modules/everystate/package.json");
-    if (fs.existsSync(manifest)) return { dir: path.join(dir, "node_modules/everystate"), manifest };
+    if (present(manifest)) return { dir: path.join(dir, "node_modules/everystate"), manifest };
     if (dir === root) return null;
   }
 }
@@ -101,10 +123,31 @@ function pinnedBinary(pin, root) {
   return binary;
 }
 
-const folder = specFolder();
-const root = folder === null ? null : repositoryRoot(folder);
-const pin = root === null ? null : declaration(folder, root);
-const binary = pin === null ? fallback : pinnedBinary(pin, root);
+function engineFor(folder) {
+  const root = folder === null ? null : repositoryRoot(folder);
+  const pin = root === null ? null : declaration(folder, root);
+  return pin === null ? fallback : pinnedBinary(pin, root);
+}
+
+if (args[0] === "--which") {
+  if (args.length !== 2) fail("usage: everystate-java --which FOLDER");
+  let folder;
+  try {
+    folder = fs.realpathSync(path.resolve(args[1]));
+  } catch (error) {
+    fail(`--which: cannot read the folder ${args[1]}: ${error.message}`);
+  }
+  const binary = engineFor(folder);
+  try {
+    fs.accessSync(binary, fs.constants.X_OK);
+  } catch {
+    fail(`no runnable everystate at ${binary}`);
+  }
+  process.stdout.write(`${binary}\n`);
+  process.exit(0);
+}
+
+const binary = engineFor(specFolder());
 const result = spawnSync(binary, ["java", ...args], { stdio: "inherit" });
 if (result.error) fail(`cannot run ${binary}: ${result.error.message}`);
 if (result.signal) process.kill(process.pid, result.signal);

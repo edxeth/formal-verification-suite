@@ -1,0 +1,850 @@
+{
+  "schema": "implicit-to-explicit/ledger@1",
+  "project": "made-up-shop",
+  "scope": "The order and fulfilment code of an invented shop; it leaves out the storefront.",
+  "commit": "0000000000",
+  "updated": "2026-11-30",
+  "coverage": [
+    {
+      "area": "src/orders",
+      "inScope": true,
+      "files": 3,
+      "read": "in full",
+      "by": "agent",
+      "machines": [
+        "order"
+      ]
+    },
+    {
+      "area": "src/jobs",
+      "inScope": true,
+      "files": 2,
+      "read": "in part",
+      "by": "helper",
+      "note": "Only the claim path was read.",
+      "machines": [
+        "fulfilment-job"
+      ]
+    },
+    {
+      "area": "src/gift-cards",
+      "inScope": true,
+      "files": 1,
+      "read": "searched",
+      "by": "agent",
+      "note": "Searched for status writes only.",
+      "machines": [
+        "gift-card"
+      ]
+    },
+    {
+      "area": "lib/payments.ts",
+      "inScope": false,
+      "files": 1,
+      "read": "cited lines",
+      "by": "agent",
+      "note": "Only the refund call that the cancel uses.",
+      "machines": [
+        "order"
+      ]
+    }
+  ],
+  "machines": [
+    {
+      "id": "order",
+      "name": "Order",
+      "loss": "A customer is refunded twice, or pays for an order that never ships.",
+      "treatment": "modelled",
+      "scores": {
+        "harm": "high",
+        "interleavings": 2,
+        "noMeaning": 0,
+        "modules": 2
+      },
+      "carriers": [
+        {
+          "what": "the order row and its refund count",
+          "at": [
+            "src/orders/order.ts:10-30"
+          ]
+        }
+      ],
+      "writers": [
+        {
+          "what": "the payment webhook marks the order paid",
+          "by": "webhook",
+          "at": [
+            "src/orders/webhook.ts:5-40"
+          ]
+        },
+        {
+          "what": "the customer cancels",
+          "by": "user action",
+          "at": [
+            "src/orders/cancel.ts:3-25"
+          ]
+        },
+        {
+          "what": "the refund call that the cancel makes",
+          "by": "other code",
+          "at": [
+            "lib/payments.ts:12-20"
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "waiting",
+          "name": "Waiting for payment",
+          "kind": "start",
+          "means": "The customer has ordered and not yet paid.",
+          "stored": "status waiting, refunds 0"
+        },
+        {
+          "id": "paid",
+          "name": "Paid",
+          "kind": "normal",
+          "means": "The customer has paid and the order waits to ship.",
+          "stored": "status paid"
+        },
+        {
+          "id": "shipped",
+          "name": "Shipped",
+          "kind": "end",
+          "means": "The parcel has left the shop.",
+          "stored": "status shipped"
+        },
+        {
+          "id": "cancelled",
+          "name": "Cancelled",
+          "kind": "end",
+          "means": "The order is cancelled; any payment is refunded.",
+          "stored": "status cancelled"
+        }
+      ],
+      "events": [
+        {
+          "id": "pay",
+          "name": "the customer pays",
+          "by": "webhook",
+          "creates": false
+        },
+        {
+          "id": "cancel",
+          "name": "the customer cancels",
+          "by": "user action",
+          "creates": false
+        },
+        {
+          "id": "ship",
+          "name": "the shop ships",
+          "by": "worker",
+          "creates": false
+        }
+      ],
+      "cells": [
+        {
+          "state": "waiting",
+          "event": "pay",
+          "results": [
+            {
+              "outcome": "moves",
+              "to": "paid",
+              "does": "Marks the order paid.",
+              "at": [
+                "src/orders/webhook.ts:12-20"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "waiting",
+          "event": "cancel",
+          "results": [
+            {
+              "outcome": "moves",
+              "to": "cancelled",
+              "does": "Cancels the order with nothing to refund.",
+              "at": [
+                "src/orders/cancel.ts:5-9"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "waiting",
+          "event": "ship",
+          "results": [
+            {
+              "outcome": "refused",
+              "does": "The worker skips an unpaid order.",
+              "at": [
+                "src/orders/order.ts:22"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "paid",
+          "event": "pay",
+          "results": [
+            {
+              "outcome": "refused",
+              "does": "A second webhook for a paid order is ignored.",
+              "at": [
+                "src/orders/webhook.ts:8"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "paid",
+          "event": "cancel",
+          "results": [
+            {
+              "outcome": "moves",
+              "to": "cancelled",
+              "when": "the refund succeeds",
+              "does": "Refunds the payment and cancels.",
+              "at": [
+                "src/orders/cancel.ts:10-18"
+              ]
+            },
+            {
+              "outcome": "unspecified",
+              "to": "cancelled",
+              "when": "otherwise",
+              "does": "Cancels the order and logs the failed refund.",
+              "at": [
+                "src/orders/cancel.ts:19-25"
+              ],
+              "lead": "L2"
+            }
+          ]
+        },
+        {
+          "state": "paid",
+          "event": "ship",
+          "results": [
+            {
+              "outcome": "moves",
+              "to": "shipped",
+              "does": "Ships the parcel.",
+              "at": [
+                "src/orders/order.ts:24-30"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "shipped",
+          "event": "pay",
+          "results": [
+            {
+              "outcome": "refused",
+              "does": "Ignored.",
+              "at": [
+                "src/orders/webhook.ts:8"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "shipped",
+          "event": "cancel",
+          "results": [
+            {
+              "outcome": "refused",
+              "does": "A shipped order cannot be cancelled.",
+              "at": [
+                "src/orders/cancel.ts:4"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "shipped",
+          "event": "ship",
+          "results": [
+            {
+              "outcome": "cannot happen",
+              "does": "The worker only picks paid orders."
+            }
+          ]
+        },
+        {
+          "state": "cancelled",
+          "event": "pay",
+          "results": [
+            {
+              "outcome": "unspecified",
+              "to": "cancelled",
+              "does": "A late payment on a cancelled order is refunded again.",
+              "at": [
+                "src/orders/webhook.ts:30-40"
+              ],
+              "lead": "L1"
+            }
+          ]
+        },
+        {
+          "state": "cancelled",
+          "event": "cancel",
+          "results": [
+            {
+              "outcome": "refused",
+              "does": "Already cancelled.",
+              "at": [
+                "src/orders/cancel.ts:4"
+              ]
+            }
+          ]
+        },
+        {
+          "state": "cancelled",
+          "event": "ship",
+          "results": [
+            {
+              "outcome": "not analysed"
+            }
+          ]
+        }
+      ],
+      "kinds": [
+        {
+          "kind": "a combination with no meaning",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a step that nothing checks",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a case that nothing handles",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a stuck state",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "events in another order",
+          "leads": [
+            "L1"
+          ]
+        },
+        {
+          "kind": "check, then act",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a copy that drifts",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "life in the wrong order",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "stored state",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "retries and timers",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a hidden mode",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "an error path",
+          "leads": [
+            "L2"
+          ]
+        },
+        {
+          "kind": "exits",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "siblings",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "pairs",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "suspensions",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "overlaps",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "cases",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        }
+      ],
+      "leads": [
+        {
+          "id": "L1",
+          "kind": "events in another order",
+          "text": "A payment that arrives after the cancel refunds the customer a second time.",
+          "states": [
+            "cancelled"
+          ],
+          "cells": [
+            {
+              "state": "cancelled",
+              "event": "pay"
+            }
+          ],
+          "result": "finding",
+          "mark": "replayed",
+          "steps": [
+            {
+              "does": "The customer cancels a paid order.",
+              "at": "src/orders/cancel.ts:10"
+            },
+            {
+              "does": "The payment provider sends the payment again.",
+              "at": "src/orders/webhook.ts:30"
+            }
+          ],
+          "missing": {
+            "does": "Nothing checks whether the order was already refunded.",
+            "at": "src/orders/webhook.ts:32"
+          },
+          "harm": "The shop pays the money back twice.",
+          "replay": "tests/late-payment.test.ts",
+          "rule": "RefundedOnce",
+          "question": "Q1",
+          "attempt": {
+            "outcome": "reproduced",
+            "test": "tests/late-payment.test.ts",
+            "harmShown": true
+          }
+        },
+        {
+          "id": "L2",
+          "kind": "an error path",
+          "text": "A failed refund still cancels the order, and nobody retries the refund.",
+          "cells": [
+            {
+              "state": "paid",
+              "event": "cancel"
+            }
+          ],
+          "mark": "read"
+        },
+        {
+          "id": "L-ship-unpaid",
+          "kind": "a step that nothing checks",
+          "text": "The worker might ship an order that was never paid.",
+          "cells": [
+            {
+              "state": "waiting",
+              "event": "ship"
+            }
+          ],
+          "result": "cleared",
+          "mark": "checked",
+          "clearedBy": [
+            "src/orders/order.ts:22"
+          ],
+          "attempt": {
+            "outcome": "refused by the code",
+            "test": "tests/ship-unpaid.test.ts",
+            "at": "src/orders/order.ts:22",
+            "harmShown": false
+          }
+        },
+        {
+          "id": "L-double-cancel",
+          "kind": "overlaps",
+          "text": "Two cancels at once might each refund the customer.",
+          "cells": [
+            {
+              "state": "paid",
+              "event": "cancel"
+            }
+          ],
+          "result": "question",
+          "mark": "checked under an assumption",
+          "assumes": "Two cancel requests for one order can run at the same time.",
+          "attempt": {
+            "outcome": "could not build",
+            "why": "The test database runs one request at a time, so two cancels cannot overlap.",
+            "harmShown": false
+          },
+          "rule": "RefundedOnce",
+          "question": "Q2",
+          "gap": {
+            "at": "src/orders/cancel.ts:12",
+            "what": "The cancel waits for the payment provider's refund call; a second cancel request starts meanwhile."
+          }
+        }
+      ],
+      "model": {
+        "spec": "docs/state-machines/order/Order.tla",
+        "view": "docs/state-machines/order/view.mjs",
+        "bounds": "One order; a late payment refunds at most twice.",
+        "leavesOut": "Shipping costs and partial refunds.",
+        "chartStates": [
+          {
+            "label": "Waiting for payment",
+            "state": "waiting"
+          },
+          {
+            "label": "Paid",
+            "state": "paid"
+          },
+          {
+            "label": "Shipped",
+            "state": "shipped"
+          },
+          {
+            "label": "Cancelled",
+            "state": "cancelled"
+          },
+          {
+            "label": "Cancelled, refunded",
+            "state": "cancelled"
+          },
+          {
+            "label": "Cancelled, refunded twice",
+            "state": "cancelled"
+          }
+        ],
+        "rules": [
+          {
+            "id": "TypeOK",
+            "kind": "type",
+            "says": "Every value stays in its range."
+          },
+          {
+            "id": "CannotHappen",
+            "kind": "type",
+            "says": "An event that cannot happen in a state never happens there."
+          },
+          {
+            "id": "RefundedOnce",
+            "kind": "rule",
+            "says": "A customer is refunded at most once."
+          },
+          {
+            "id": "NoDeadlock",
+            "kind": "deadlock",
+            "says": "Every state has a step out."
+          },
+          {
+            "id": "NeverReachesShipped",
+            "kind": "rule",
+            "says": "The machine never reaches the end state \"Shipped\"; the checker breaks it to show that it can."
+          },
+          {
+            "id": "NeverReachesCancelled",
+            "kind": "rule",
+            "says": "The machine never reaches the end state \"Cancelled\"; the checker breaks it to show that it can."
+          }
+        ],
+        "runs": [
+          {
+            "config": "MC_code.cfg",
+            "kind": "code",
+            "rules": [
+              {
+                "rule": "TypeOK",
+                "expect": "holds"
+              },
+              {
+                "rule": "CannotHappen",
+                "expect": "holds"
+              },
+              {
+                "rule": "RefundedOnce",
+                "expect": "breaks"
+              },
+              {
+                "rule": "NoDeadlock",
+                "expect": "holds"
+              }
+            ]
+          },
+          {
+            "config": "MC_finding_refunded_once.cfg",
+            "kind": "finding",
+            "rules": [
+              {
+                "rule": "TypeOK",
+                "expect": "holds"
+              },
+              {
+                "rule": "CannotHappen",
+                "expect": "holds"
+              },
+              {
+                "rule": "RefundedOnce",
+                "expect": "breaks"
+              },
+              {
+                "rule": "NoDeadlock",
+                "expect": "holds"
+              }
+            ]
+          },
+          {
+            "config": "MC_reaches_shipped.cfg",
+            "kind": "reaches",
+            "differs": "Shows that the machine can reach Shipped.",
+            "rules": [
+              {
+                "rule": "NeverReachesShipped",
+                "expect": "breaks"
+              }
+            ]
+          },
+          {
+            "config": "MC_reaches_cancelled.cfg",
+            "kind": "reaches",
+            "differs": "Shows that the machine can reach Cancelled.",
+            "rules": [
+              {
+                "rule": "NeverReachesCancelled",
+                "expect": "breaks"
+              }
+            ]
+          },
+          {
+            "config": "MC_break_stuck.cfg",
+            "kind": "broken on purpose",
+            "differs": "An end state may not stay as it is, so the machine gets stuck there.",
+            "rules": [
+              {
+                "rule": "TypeOK",
+                "expect": "holds"
+              },
+              {
+                "rule": "CannotHappen",
+                "expect": "holds"
+              },
+              {
+                "rule": "NoDeadlock",
+                "expect": "breaks"
+              }
+            ]
+          }
+        ]
+      },
+      "verify": null
+    },
+    {
+      "id": "fulfilment-job",
+      "name": "Fulfilment job",
+      "loss": "A parcel is packed twice or never.",
+      "treatment": "verify skill",
+      "why": "The project's verify skill already models the job.",
+      "scores": {
+        "harm": "medium",
+        "interleavings": 3,
+        "noMeaning": 0,
+        "modules": 1
+      },
+      "carriers": [
+        {
+          "what": "the job row",
+          "at": [
+            "src/jobs/job.ts:1-20"
+          ]
+        }
+      ],
+      "writers": [],
+      "states": [],
+      "events": [],
+      "cells": [],
+      "kinds": [
+        {
+          "kind": "a combination with no meaning",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a step that nothing checks",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a case that nothing handles",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a stuck state",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "events in another order",
+          "leads": [],
+          "none": "Covered by the verify skill."
+        },
+        {
+          "kind": "check, then act",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a copy that drifts",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "life in the wrong order",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "stored state",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "retries and timers",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "a hidden mode",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "an error path",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "exits",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "siblings",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "pairs",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "suspensions",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "overlaps",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        },
+        {
+          "kind": "cases",
+          "leads": [],
+          "none": "Not seen in this made-up shop."
+        }
+      ],
+      "leads": [],
+      "model": null,
+      "verify": {
+        "skill": ".agents/skills/verify-job/SKILL.md",
+        "command": "npm run verify:job",
+        "inSync": "No commit since its sync changes a modelled step.",
+        "checked": {
+          "result": "pass",
+          "engine": "everystate 0.4.3",
+          "states": 42,
+          "summary": "2 rules hold."
+        },
+        "notCovered": "Nothing found."
+      }
+    },
+    {
+      "id": "gift-card",
+      "name": "Gift card",
+      "loss": "A gift card is spent twice.",
+      "treatment": "pending",
+      "why": "Found late; not yet traced."
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "leads": [
+        "order/L1"
+      ],
+      "asks": "Should a payment on a cancelled order be refunded automatically?",
+      "recommended": "refund-once",
+      "because": "The shop loses money on every second refund.",
+      "at": [
+        "src/orders/webhook.ts:30-40"
+      ],
+      "answer": null,
+      "options": [
+        {
+          "id": "refund-once",
+          "text": "Refund a late payment once and record it."
+        },
+        {
+          "id": "hold",
+          "text": "Hold the late payment for a person to decide."
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "leads": [
+        "order/L-double-cancel"
+      ],
+      "after": [
+        "Q1"
+      ],
+      "asks": "May a customer send two cancels for one order at the same time?",
+      "options": [
+        {
+          "id": "lock",
+          "text": "No: lock the order while a cancel runs."
+        },
+        {
+          "id": "allow",
+          "text": "Yes, and the second cancel does nothing."
+        }
+      ],
+      "recommended": "lock",
+      "because": "The refund call is slow, so a double click can send two cancels.",
+      "at": [
+        "src/orders/cancel.ts:10-18"
+      ],
+      "answer": null
+    }
+  ]
+}
