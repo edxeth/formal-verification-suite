@@ -10,7 +10,7 @@
     "managedBy": "skills CLI (global)",
     "upstreamRepo": "cursor/plugins",
     "upstreamPath": "harness/pstack/claude-code/skills/statechart",
-    "lastUpstreamChange": "4d5593ed7f5d978ab643800443aad3d8c131d289"
+    "lastUpstreamChange": "eb55343ae3a4756eb49fee9367d1e870992414b4"
   },
   "maintain-formal-verification-skill": {
     "managedBy": "skills CLI (global)",
