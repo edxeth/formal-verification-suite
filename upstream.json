@@ -28,5 +28,19 @@
     ],
     "baseCommit": "d66651e9333803223a506d3c8f5e55b6d398885a",
     "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/lean-check and test/lean-check."
+  },
+  "implicit-to-explicit": {
+    "managedBy": "this repository (fork)",
+    "upstreamRepo": "FasalZein/implicit-to-explicit",
+    "upstreamPath": "skills/implicit-to-explicit",
+    "upstreamTests": [
+      "test/props",
+      "test/e2e",
+      "test/fixture",
+      "tsconfig.json",
+      "package.json"
+    ],
+    "baseCommit": "d99c2f585fbf7b15da9254eb530e437721158d7a",
+    "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/implicit-to-explicit and test/implicit-to-explicit (upstream main fafc810 merges it). package.json is upstream's dev dependencies, copied into this repository's package.json."
   }
 }
