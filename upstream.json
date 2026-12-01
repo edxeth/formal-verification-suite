@@ -26,7 +26,7 @@
       "test/lean-check.test.ts",
       "e2e/lean-check.sh"
     ],
-    "baseCommit": "85ff42c18057fe78d679f4a50a105bb0e05c4a51",
+    "baseCommit": "d66651e9333803223a506d3c8f5e55b6d398885a",
     "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/lean-check and test/lean-check."
   }
 }
