@@ -1,6 +1,6 @@
 ---
 name: fv-upkeep
-description: "Upkeep of the owner's formal-verification setup: a new everystate release, or upstream changes to poteto's create-formal-verification-skill (forked here), statechart or maintain-formal-verification-skill. Use when the owner asks to do the upkeep or to check for upstream changes."
+description: "Upkeep of the owner's formal-verification setup: a new everystate release, or upstream changes to poteto's create-formal-verification-skill (forked here), statechart or maintain-formal-verification-skill, or to FasalZein's lean-check (forked here). Use when the owner asks to do the upkeep or to check for upstream changes."
 ---
 
 # Upkeep
@@ -17,11 +17,15 @@ Repositories keep their own pins. Every run, compare each repository pin (`~/pro
 
 ## statechart and maintain-formal-verification-skill
 
-Compare upstream with `lastUpstreamChange` and read the change. Hold when a statechart change touches how it finds or runs Java or TLC: the stand-in may need work first. Otherwise update through the skills CLI with both the old folder and its entry in the skills CLI lock file backed up. Done when `skills-sync check -g` reports no collisions and no drift and, for statechart, `statechart-everystate-check` ends `ok`; on any failure both the folder and the lock entry return.
+Compare upstream with `lastUpstreamChange` and read the change. Hold when a statechart change touches how it finds or runs Java or TLC: the stand-in may need work first. Otherwise update through the skills CLI with both the old folder and its entry in the skills CLI lock file backed up. Done when `skills-sync check -g` reports no collisions and no drift and, for statechart, `statechart-everystate-check` ends `ok` and `bash test/lean-check/e2e.sh` ends `PASS` (lean-check runs statechart's Lean mode); on any failure both the folder and the lock entry return.
 
 ## create-formal-verification-skill
 
 Compare upstream with `baseCommit` and merge the upstream change three ways into the fork. Hold on a conflict, on an upstream change to the paragraph that this fork's section builds on (under "Let the question choose the tool") or to the `/statechart` paragraph, or when upstream starts naming a checker, Java or a tool install. Done when the merged file keeps the section "A TLA+ model is checked with everystate" unchanged.
+
+## lean-check
+
+Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/lean-check/` and `test/lean-check/`. Hold on a conflict, on an upstream change to the frontmatter or to how the tool finds statechart, or when upstream moves to another Lean version (installing it is the owner's decision). Done when the fork still has its description and its section "When to use it", `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS`.
 
 ## Close
 
