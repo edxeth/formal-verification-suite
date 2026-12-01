@@ -1,0 +1,9 @@
+name = "checks"
+defaultTargets = ["Checks", "discount-model"]
+
+[[lean_lib]]
+name = "Checks"
+
+[[lean_exe]]
+name = "discount-model"
+root = "Checks.Discount.Main"
