@@ -7,10 +7,11 @@
     "note": "baseCommit is the last upstream commit that changed upstreamPath and is merged into skills/create-formal-verification-skill/SKILL.md."
   },
   "statechart": {
-    "managedBy": "skills CLI (global)",
+    "managedBy": "this repository (fork)",
     "upstreamRepo": "cursor/plugins",
     "upstreamPath": "harness/pstack/claude-code/skills/statechart",
-    "lastUpstreamChange": "eb55343ae3a4756eb49fee9367d1e870992414b4"
+    "baseCommit": "eb55343ae3a4756eb49fee9367d1e870992414b4",
+    "note": "baseCommit is the last upstream commit that changed upstreamPath and is merged into skills/statechart; the fork changes only findTlc in scripts/run.ts and the matching sentence of SKILL.md."
   },
   "maintain-formal-verification-skill": {
     "managedBy": "skills CLI (global)",

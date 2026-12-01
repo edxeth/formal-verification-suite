@@ -44,15 +44,15 @@ const DEADLOCK = "NoDeadlock";
 // repository), and Node resolves import.meta.url through it, so take the path the launcher ran.
 const sibling = () => path.resolve(path.dirname(process.argv[1]), "..", "..", "statechart");
 
-// The checker that statechart runs. statechart runs $JAVA with TLA2TOOLS as its jar; without TLA2TOOLS it looks for
-// Java and TLC itself (mise), so which checker it runs is not known here. In this setup JAVA is everystate-java, the
+// The checker that statechart runs. statechart (this setup's fork) runs $JAVA with TLA2TOOLS as its jar, and refuses
+// without them or with a relative JAVA; try follows the same rule. In this setup JAVA is everystate-java, the
 // stand-in for Java, and `$JAVA --which FOLDER` names the binary it runs for a spec in FOLDER (the repository's pin,
 // else the fallback), or stops with exit 2 naming the file to fix. try asks that same program before every simulation
 // and runs the binary it names and no other. statechart runs $JAVA from a temporary folder, so JAVA must be absolute.
 export class EngineRefused extends Error {}
 function everystateCommand(folder: string): { file: string; args: string[]; via: string } {
   const { JAVA, TLA2TOOLS } = process.env;
-  if (!JAVA || !TLA2TOOLS) throw new EngineRefused("try: JAVA and TLA2TOOLS must both be set (JAVA=" + JSON.stringify(JAVA ?? "") + ", TLA2TOOLS=" + JSON.stringify(TLA2TOOLS ?? "") + "): without both, statechart looks for Java and TLC another way, and try cannot tell which checker statechart runs, so it refuses");
+  if (!JAVA || !TLA2TOOLS) throw new EngineRefused("try: JAVA and TLA2TOOLS must both be set (JAVA=" + JSON.stringify(JAVA ?? "") + ", TLA2TOOLS=" + JSON.stringify(TLA2TOOLS ?? "") + "): statechart runs $JAVA with TLA2TOOLS and refuses without them, so try refuses too");
   if (!path.isAbsolute(JAVA)) throw new EngineRefused("try: JAVA must be an absolute path, got " + JSON.stringify(JAVA) + ": statechart runs it from another folder, where it can name another program");
   const w = spawnSync(JAVA, ["--which", folder], { encoding: "utf8" });
   if (w.error) throw new EngineRefused("try: cannot run JAVA=" + JAVA + ", which picks the everystate that statechart runs: " + w.error.message);

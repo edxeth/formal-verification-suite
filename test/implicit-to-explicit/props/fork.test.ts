@@ -123,7 +123,7 @@ test("fork: try asks $JAVA, not an everystate-java on PATH", () => {
 });
 
 for (const [name, setup] of [["JAVA", { TLA2TOOLS: "everystate" }], ["TLA2TOOLS", { JAVA: STAND_IN }], ["JAVA (empty)", { JAVA: "", TLA2TOOLS: "everystate" }], ["TLA2TOOLS (empty)", { JAVA: STAND_IN, TLA2TOOLS: "" }]] as const) {
-  test("fork: try without " + name + " stops with exit 2, since statechart may then pick Java and TLC another way, and runs no everystate", () => {
+  test("fork: try without " + name + " stops with exit 2, as statechart does, and runs no everystate", () => {
     const s = sandbox();
     // an everystate-java, an everystate and npx on PATH must not stand in for $JAVA
     const bin = path.join(s.root, "bin");
@@ -132,7 +132,7 @@ for (const [name, setup] of [["JAVA", { TLA2TOOLS: "everystate" }], ["TLA2TOOLS"
     fs.symlinkSync(STAND_IN, path.join(bin, "everystate-java"));
     const r = ledger(s.home, bin + ":" + NODE_PATH, ["try", "docs/state-machines.json", "--runs", "3"], s.shop, setup);
     assert.equal(r.status, 2, r.out + r.err);
-    assert.match(r.err, /try: JAVA and TLA2TOOLS must both be set .*try cannot tell which checker statechart runs, so it refuses/);
+    assert.match(r.err, /try: JAVA and TLA2TOOLS must both be set .*statechart runs \$JAVA with TLA2TOOLS and refuses without them, so try refuses too/);
     assert.deepEqual(ran(s.log), []);
     fs.rmSync(s.root, { recursive: true });
   });

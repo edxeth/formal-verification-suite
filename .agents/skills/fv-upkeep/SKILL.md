@@ -1,6 +1,6 @@
 ---
 name: fv-upkeep
-description: "Upkeep of the owner's formal-verification setup: a new everystate release, or upstream changes to poteto's create-formal-verification-skill (forked here), statechart or maintain-formal-verification-skill, or to FasalZein's lean-check or implicit-to-explicit (both forked here). Use when the owner asks to do the upkeep or to check for upstream changes."
+description: "Upkeep of the owner's formal-verification setup: a new everystate release, or upstream changes to poteto's create-formal-verification-skill or statechart (both forked here) or maintain-formal-verification-skill, or to FasalZein's lean-check or implicit-to-explicit (both forked here). Use when the owner asks to do the upkeep or to check for upstream changes."
 ---
 
 # Upkeep
@@ -15,9 +15,13 @@ An upgrade first checks the integrity-checked npm binary as a candidate with `st
 
 Repositories keep their own pins. Every run, compare each repository pin (`~/projects/*/package.json`) with the changelog: a pin older than a release that fixed a wrong result is **affected**, even when the fallback needs no upgrade. Report affected pins first, with the fix that matters, and how to bring one up (the pin bump, that repository's lockfile rules, and its model check, where the real configuration passes and every broken variant fails).
 
-## statechart and maintain-formal-verification-skill
+## maintain-formal-verification-skill
 
-Compare upstream with `lastUpstreamChange` and read the change. Hold when a statechart change touches how it finds or runs Java or TLC: the stand-in may need work first. Otherwise update through the skills CLI with both the old folder and its entry in the skills CLI lock file backed up. Done when `skills-sync check -g` reports no collisions and no drift and, for statechart, `statechart-everystate-check` ends `ok` and `bash test/lean-check/e2e.sh` ends `PASS` (lean-check runs statechart's Lean mode); on any failure both the folder and the lock entry return.
+Compare upstream with `lastUpstreamChange` and read the change. Update through the skills CLI with both the old folder and its entry in the skills CLI lock file backed up. Done when `skills-sync check -g` reports no collisions and no drift; on any failure both the folder and the lock entry return.
+
+## statechart
+
+Compare upstream with `baseCommit` and merge the upstream change three ways into `skills/statechart/`. Hold on a conflict, or when upstream changes how TLA+ mode finds or runs Java or TLC (`findTlc` in `scripts/run.ts`): the stand-in may need work first. Done when `findTlc` still refuses without `TLA2TOOLS` and `JAVA` (`node --test test/statechart-fork.test.mjs`), `statechart-everystate-check` ends `ok`, `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS` (lean-check runs statechart's Lean mode).
 
 ## create-formal-verification-skill
 
