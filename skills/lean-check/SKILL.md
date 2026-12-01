@@ -1,6 +1,6 @@
 ---
 name: lean-check
-description: "Prove in Lean 4 that one small pure function keeps its rule for every input, and leave a check in the project that fails when the code drifts. Use it without being asked when a task adds or changes such a function whose wrong result costs money, access or data: money, fee, payout, ledger and rounding arithmetic; permission and access checks; size caps, truncation, quotas and rate limits; parsers, encoders and validators of untrusted input. Not for code with I/O, the clock, randomness or floating point, nor for UI or glue code. Also for /lean-check."
+description: "Prove in Lean 4 that one small pure function keeps its rule for every input, and leave a check in the project that fails when the code drifts. Use it without being asked when a task adds or changes such a function whose wrong result costs money, access or data: money, fee, payout, ledger and rounding arithmetic; permission and access checks; size caps, truncation, quotas and rate limits; parsers, encoders and validators of untrusted input. Not for code with I/O, the clock, randomness or floating point, nor for UI or glue code."
 ---
 
 # Lean check
