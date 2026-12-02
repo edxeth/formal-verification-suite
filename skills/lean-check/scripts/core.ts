@@ -25,8 +25,20 @@ export const fold = (s: string) => s.replace(/\s+/g, " ").trim();
 export const isCompanion = (name: string) => /_(witness|rejects)$/.test(name);
 export const shortName = (name: string) => name.split(".").pop() as string;
 
-/** Statement hash (layout.md): sha256 of the folded sentence, a newline, and the folded fully explicit statement Lean printed. */
-export const statementHash = (sentence: string, explicit: string) => sha256(`${fold(sentence)}\n${fold(explicit)}`);
+/** Fork: Lean's macro-generated names (`x._@.M.123._hygCtx._hyg.11`) carry counters that change between Lean versions.
+Each distinct one is numbered by first appearance, so the hash keeps which names are the same, not their counters. */
+const hygienic = /([A-Za-z0-9_'!?]+)\._@\.[^\s():,]*?\._hyg\.\d+/g;
+export const normalizeHygiene = (s: string) => {
+  const seen = new Map<string, number>();
+  return s.replace(hygienic, (m: string, base: string) => {
+    if (!seen.has(m)) seen.set(m, seen.size);
+    return `${base}._@.${seen.get(m)}`;
+  });
+};
+
+/** Statement hash (layout.md): sha256 of the folded sentence, a newline, and the folded fully explicit statement Lean
+printed, with macro-generated names numbered by first appearance. */
+export const statementHash = (sentence: string, explicit: string) => sha256(`${fold(sentence)}\n${fold(normalizeHygiene(explicit))}`);
 
 /** Short names that more than one claim has: approvals are keyed by short name, so such claims are refused. */
 export function duplicateShortNames(names: string[]): string[] {
