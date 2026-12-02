@@ -7,6 +7,7 @@ import * as path from "node:path";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { main, type Tools } from "../../../skills/implicit-to-explicit/scripts/ledger.ts";
+import { partText } from "../../../skills/implicit-to-explicit/scripts/read.ts";
 import { validate } from "../../../skills/implicit-to-explicit/scripts/validate.ts";
 import { drawLedger, ctxOf } from "./gen.ts";
 
@@ -123,5 +124,117 @@ test("init writes the first ledger once, with the commit from git, and next says
   await main(["check", file, "--json"], {} as Tools, c.io);
   const f = JSON.parse(c.o.join(""));
   if (f.errors.length || f.open.length !== 1 || f.open[0].rule !== 14) throw new Error("the new ledger: " + JSON.stringify(f));
+  fs.rmSync(root, { recursive: true });
+});
+
+// bird trial problem 13: bird's docs/ is its GitHub Pages site (CNAME), so the ledger's page would have been published
+test("init refuses a ledger folder that a published site serves, names the sign, and writes it with --published", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ledger-init-site-")));
+  const git = (...a: string[]) => execFileSync("git", a, { cwd: root, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "c");
+  // each sign of a published folder, in the ledger's folder or (mkdocs.yml) at the root for docs/
+  // review F4: a site generator at the root publishes docs/ (Docusaurus, VitePress, mkdocs.yaml)
+  for (const sign of ["docs/CNAME", "docs/.nojekyll", "docs/_config.yml", "docs/index.html", "mkdocs.yml", "mkdocs.yaml", "docusaurus.config.js", ".vitepress", "docs/docusaurus.config.js"]) {
+    fs.writeFileSync(path.join(root, sign.includes("/") ? (fs.mkdirSync(path.join(root, "docs"), { recursive: true }), sign) : sign), "x\n");
+    const file = path.join(root, "docs", "state-machines.json");
+    const q = quiet();
+    if ((await main(["init", file, "--scope", "s"], {} as Tools, q.io)) !== 1 || !q.o.join("").includes(sign) || !q.o.join("").includes("--published") || fs.existsSync(file)) throw new Error("init beside " + sign + ": " + q.o.join(""));
+    // a folder deeper inside the site is published too
+    const deep = path.join(root, "docs", "design", "state-machines.json");
+    if ((await main(["init", deep, "--scope", "s"], {} as Tools, quiet().io)) !== 1 || fs.existsSync(deep)) throw new Error("init below " + sign);
+    if ((await main(["init", file, "--scope", "s", "--published"], {} as Tools, quiet().io)) !== 0 || !fs.existsSync(file)) throw new Error("init --published beside " + sign);
+    fs.rmSync(path.join(root, sign));
+    fs.rmSync(file);
+  }
+  // an index.html at the root is an app's, not a site of docs/; another folder is free
+  fs.writeFileSync(path.join(root, "index.html"), "x\n");
+  for (const rel of ["docs/state-machines.json", "design/state-machines.json"])
+    if ((await main(["init", path.join(root, rel), "--scope", "s"], {} as Tools, quiet().io)) !== 0) throw new Error("init " + rel);
+  // review F4: an app's index.html beside its package.json (a Vite app in a monorepo) does not publish its docs/
+  fs.mkdirSync(path.join(root, "apps", "web"), { recursive: true });
+  for (const x of ["index.html", "package.json"]) fs.writeFileSync(path.join(root, "apps", "web", x), "{}\n");
+  if ((await main(["init", path.join(root, "apps", "web", "docs", "state-machines.json"), "--scope", "s"], {} as Tools, quiet().io)) !== 0) throw new Error("init beside an app");
+  // review F4: a GitHub Pages file at the root publishes every folder: only --published helps, and the message says so
+  fs.writeFileSync(path.join(root, "CNAME"), "x\n");
+  const q = quiet();
+  if ((await main(["init", path.join(root, "notes", "state-machines.json"), "--scope", "s"], {} as Tools, q.io)) !== 1 || !q.o.join("").includes("the whole repository is published") || q.o.join("").includes("design/")) throw new Error("root CNAME: " + q.o.join(""));
+  fs.rmSync(root, { recursive: true });
+});
+
+// bird trial problem 8: a 98 KB ledger broke a 50 KB read and the agent wrote invalid JSON; set edits one part in place
+test("set writes one part by index, id, append or delete, formatted as the tool writes; a bad path or value writes nothing", async () => {
+  const l = { schema: "implicit-to-explicit/ledger@1", project: "p", scope: "s", commit: "abc1234", coverage: [], machines: [{ id: "order", name: "Order", loss: "money", treatment: "pending", why: "found" }], questions: [] as J[] };
+  const { root, file } = repo(l, new Set());
+  const run = async (...a: string[]) => {
+    const q = quiet();
+    const code = await main(["set", file, ...a], {} as Tools, q.io);
+    return { code, out: q.o.join("") };
+  };
+  const now = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  let r = await run("machines[0].why", '"found in the cancel path"');
+  if (r.code !== 0 || now().machines[0].why !== "found in the cancel path" || !r.out.includes("0 errors")) throw new Error("set by index: " + r.out);
+  r = await run("machines[order].name", '"The order"');
+  if (r.code !== 0 || now().machines[0].name !== "The order") throw new Error("set by id: " + r.out);
+  fs.writeFileSync(path.join(root, "q.json"), JSON.stringify({ id: "Q1", leads: [], asks: "a", recommended: "r", because: "b", answer: null }));
+  r = await run("questions[+]", "@" + path.join(root, "q.json"));
+  if (r.code !== 0 || now().questions[0]?.id !== "Q1") throw new Error("append: " + r.out);
+  if (fs.readFileSync(file, "utf8") !== JSON.stringify(now(), null, 2) + "\n") throw new Error("not written as the tool writes");
+  // a value that makes an error is written, and the error is named
+  r = await run("machines[order].treatment", '"sideways"');
+  if (r.code !== 0 || now().machines[0].treatment !== "sideways" || !r.out.includes("machines[0].treatment")) throw new Error("an error: " + r.out);
+  r = await run("machines[order].treatment", '"pending"');
+  r = await run("questions[Q1]", "--delete");
+  if (r.code !== 0 || now().questions.length !== 0) throw new Error("delete: " + r.out);
+  const before = fs.readFileSync(file, "utf8");
+  for (const [args, says] of [[["machines[order].why", "found again"], "not JSON"], [["machines[refund].why", '"x"'], 'no "refund"'], [["machines[0].why.more", '"x"'], "not a list or an object"], [["machines[0].why"], "VALUE"], [["machines[[0]", '"x"'], "PATH"], [["", '"x"'], "PATH"]] as [string[], string][]) {
+    r = await run(...args);
+    if (r.code !== 1 || !r.out.includes(says) || fs.readFileSync(file, "utf8") !== before) throw new Error("set " + args.join(" ") + ": " + r.out);
+  }
+  fs.rmSync(root, { recursive: true });
+});
+
+// bird trial problem 8: a ledger cut short is named as not JSON with its line, by every command, not a crash
+test("a ledger that is not JSON: check names the line, and next, show and list exit 1 saying so", async () => {
+  const { root, file } = repo({ schema: "x" }, new Set());
+  fs.writeFileSync(file, '{\n  "schema": "implicit-to-explicit/ledger@1",\n  "machines": [\n    { "id": "or');
+  for (const cmd of [["check", file], ["next", file], ["show", file, "order"], ["list", file]]) {
+    const q = quiet();
+    const code = await main(cmd, {} as Tools, q.io);
+    if (code !== 1 || !q.o.join("").includes("not JSON") || !q.o.join("").includes("line 4")) throw new Error(cmd[0] + ": exit " + code + ": " + q.o.join(""));
+  }
+  fs.rmSync(root, { recursive: true });
+});
+
+// bird trial problem 11: show of a run printed "rules: 4 entries" and the names of checked's fields, not the verdicts
+test("show of a run prints each rule with its expect and each verdict, the engine and the state count", () => {
+  const run = { config: "MC_code.cfg", kind: "code", rules: [{ rule: "TypeOK", expect: "holds" }, { rule: "Refunded", expect: "breaks" }], checked: { engine: "everystate 0.4.5", states: 12, verdicts: [{ rule: "TypeOK", verdict: "holds" }, { rule: "Refunded", verdict: "breaks" }], path: [{ step: null, label: "A", state: "a" }, { step: "go", label: "B", state: "b" }], chart: null, chartNote: "no chart" } };
+  const text = partText("run", run);
+  for (const want of ["rules: TypeOK holds, Refunded breaks", "verdicts: TypeOK holds, Refunded breaks", "engine: everystate 0.4.5", "states: 12", "path: 2 entries"])
+    if (!text.includes(want)) throw new Error("no " + JSON.stringify(want) + " in:\n" + text);
+});
+
+// review F5: an id of digits only names its entry; [N] that another entry's id also spells is refused, not guessed
+test("set refuses a digit selector that is both an index and another entry's id", async () => {
+  const l = { schema: "implicit-to-explicit/ledger@1", project: "p", scope: "s", commit: "abc1234", coverage: [], machines: [{ id: "1", name: "One", loss: "money", treatment: "pending", why: "found" }, { id: "0", name: "Zero", loss: "money", treatment: "pending", why: "found" }], questions: [] };
+  const { root, file } = repo(l, new Set());
+  const before = fs.readFileSync(file, "utf8");
+  const q = quiet();
+  if ((await main(["set", file, "machines[0].name", '"x"'], {} as Tools, q.io)) !== 1 || !q.o.join("").includes("ambiguous") || fs.readFileSync(file, "utf8") !== before) throw new Error("digits: " + q.o.join(""));
+  fs.rmSync(root, { recursive: true });
+});
+
+// closure review F14: with ids "1", "2", "x", [1] and [2] are both ambiguous; [id=N] still reaches the entry whose id is N
+test("set reaches an entry whose id is digits by [id=N], also where [N] is ambiguous", async () => {
+  const m = (id: string) => ({ id, name: "M" + id, loss: "money", treatment: "pending", why: "found" });
+  const l = { schema: "implicit-to-explicit/ledger@1", project: "p", scope: "s", commit: "abc1234", coverage: [], machines: [m("1"), m("2"), m("x")], questions: [] };
+  const { root, file } = repo(l, new Set());
+  const q = quiet();
+  if ((await main(["set", file, "machines[2].name", '"x"'], {} as Tools, q.io)) !== 1 || !q.o.join("").includes("[id=2]")) throw new Error("ambiguous [2] does not name [id=2]: " + q.o.join(""));
+  if ((await main(["set", file, "machines[id=2].name", '"Two"'], {} as Tools, q.io)) !== 0) throw new Error("[id=2]: " + q.o.join(""));
+  const names = JSON.parse(fs.readFileSync(file, "utf8")).machines.map((x: J) => x.name);
+  if (JSON.stringify(names) !== JSON.stringify(["M1", "Two", "Mx"])) throw new Error("[id=2] wrote " + JSON.stringify(names));
+  const before = fs.readFileSync(file, "utf8");
+  if ((await main(["set", file, "machines[id=3].name", '"x"'], {} as Tools, q.io)) !== 1 || fs.readFileSync(file, "utf8") !== before) throw new Error("[id=3] matched: " + q.o.join(""));
   fs.rmSync(root, { recursive: true });
 });

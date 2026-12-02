@@ -1,0 +1,137 @@
+{
+  "id": "wizard",
+  "name": "Wizard",
+  "loss": "A wizard skips a page.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the status",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the code",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "one",
+      "name": "one",
+      "kind": "start",
+      "means": "The state one.",
+      "stored": "one"
+    },
+    {
+      "id": "two",
+      "name": "two",
+      "kind": "normal",
+      "means": "The state two.",
+      "stored": "two"
+    }
+  ],
+  "events": [
+    {
+      "id": "next",
+      "name": "the event next",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "back",
+      "name": "the event back",
+      "by": "user action",
+      "creates": false
+    }
+  ],
+  "cells": [
+    {
+      "state": "one",
+      "event": "next",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "two",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "one",
+      "event": "back",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "two",
+      "event": "next",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "two",
+      "event": "back",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "one",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    }
+  ],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/wizard/Wizard.tla",
+    "view": "docs/state-machines/wizard/view.mjs",
+    "bounds": "One wizard.",
+    "leavesOut": "The pages' content.",
+    "chartStates": [],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "Every value stays in its range."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          }
+        ]
+      }
+    ]
+  }
+}

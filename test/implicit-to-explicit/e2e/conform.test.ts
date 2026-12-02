@@ -12,7 +12,7 @@ import * as path from "node:path";
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
 const XSTATE = path.join(REPO, "test", "implicit-to-explicit", "fixture", "xstate");
 
-// The shop as its own repository, with the checkout and radio machines and their models added to the ledger; the
+// The shop as its own repository, with the checkout, radio and deletion machines and their models added to the ledger; the
 // machines sit outside every coverage area, uncommitted, and resolve xstate from this repository's node_modules.
 function setup(): { shop: string; tool: string } {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ledger-conform-e2e-")));
@@ -20,7 +20,7 @@ function setup(): { shop: string; tool: string } {
   fs.cpSync(path.join(REPO, "test", "implicit-to-explicit", "fixture", "shop"), shop, { recursive: true });
   const lf = path.join(shop, "docs", "state-machines.json");
   const ledger = JSON.parse(fs.readFileSync(lf, "utf8"));
-  for (const id of ["checkout", "radio"]) {
+  for (const id of ["checkout", "radio", "deletion", "settle", "retry", "expire", "merge", "wizard"]) {
     const model = path.join(shop, "docs", "state-machines", id);
     fs.cpSync(path.join(XSTATE, id), model, { recursive: true });
     fs.rmSync(path.join(model, "machine.json"));
@@ -147,6 +147,125 @@ test("a walk that finds no transition is exit 2, not a pass", () => {
 
 test("a machine whose context lacks a variable of the model is exit 2, naming the variable", () => {
   expect(conform("order", "machines/checkout.ts#faithful"), 2, 'the model\'s variable "refunds" has no context field of that name');
+});
+
+// Changes the deletion machine's model in the ledger for one call, then puts the ledger back.
+function withModel<T>(change: (model: Record<string, unknown>) => void, run: () => T): T {
+  made ??= setup();
+  const lf = path.join(made.shop, "docs", "state-machines.json");
+  const before = fs.readFileSync(lf, "utf8");
+  const l = JSON.parse(before);
+  change(l.machines.find((m: { id: string }) => m.id === "deletion").model);
+  fs.writeFileSync(lf, JSON.stringify(l, null, 2) + "\n");
+  try {
+    return run();
+  } finally {
+    fs.writeFileSync(lf, before);
+  }
+}
+
+test("the trial's deletion machine, faithful, conforms", () => {
+  expect(conform("deletion", "machines/deletion.ts#faithful"), 0, "takes 7 transitions from 7 states; 7 are steps of the model");
+});
+
+test("bird trial problem 1: a transition whose values equal another event's step fails (X refuses, the post shows as deleted)", () => {
+  // planned -> done with confirmed is the model's step for X accepting; for X refusing the model goes to failed
+  expect(conform("deletion", "machines/deletion.ts#refusedAsDeleted"), 1, 'in "on the list" (state = "planned", ', 'X refuses the deletion (X_REFUSES) leads to "deleted"', "X refuses the deletion, to \"failed\"", "everystate: X refuses the deletion can happen here");
+});
+
+test("an event the ledger does not name cannot be checked as a step: exit 2, named", () => {
+  expect(conform("deletion", "machines/deletion.ts#unknownEvent"), 2, 'the event "RETRY"', "confirm, found-own, look-up-fails, x-accepts, x-refuses");
+});
+
+test("bird trial problem 3: model variables the ledger lists in notInMachine need no context field; a wrong step still fails", () => {
+  const notIn = (model: Record<string, unknown>) => {
+    model.notInMachine = ["listed", "afterDryRun"];
+  };
+  expect(withModel(notIn, () => conform("deletion", "machines/deletion.ts#lean")), 0, "7 are steps of the model", "leaving out of the comparison listed, afterDryRun");
+  expect(withModel(notIn, () => conform("deletion", "machines/deletion.ts#leanRefusedAsDeleted")), 1, 'X refuses the deletion (X_REFUSES) leads to "deleted"');
+  // without the list, each model variable must be a context field
+  expect(conform("deletion", "machines/deletion.ts#lean"), 2, 'the model\'s variable "afterDryRun" has no context field of that name', "notInMachine");
+});
+
+test("notInMachine names only variables of the model that the machine does not hold: exit 2 otherwise", () => {
+  // the faithful machine holds listed: what it holds is compared
+  expect(withModel((m) => (m.notInMachine = ["listed"]), () => conform("deletion", "machines/deletion.ts#faithful")), 2, 'the machine holds "listed"');
+  expect(withModel((m) => (m.notInMachine = ["nothing"]), () => conform("deletion", "machines/deletion.ts#lean")), 2, 'notInMachine names "nothing", which is not a variable of the model');
+});
+
+// review of 2026-12-02, F1: an event's step is the hand part's action that names the event's generated action, not any
+// step of the model with the same change of state
+test("review F1: an event that takes another event's step with the same change of state fails", () => {
+  expect(conform("settle", "machines/review.ts#settleFaithful"), 0, "2 are steps of the model");
+  expect(conform("settle", "machines/review.ts#waiveAsPaid"), 1, "the event waive (WAIVE) leads to");
+  expect(conform("retry", "machines/review.ts#retryFaithful"), 0);
+  expect(conform("retry", "machines/review.ts#resetAddsAttempt"), 1, "the event reset (RESET) leads to");
+  // a step of the hand part that no event names cannot stand in for pay
+  expect(conform("expire", "machines/review.ts#payNotRecorded"), 1, "the event pay (PAY) leads to");
+});
+
+// review of 2026-12-02, F2: with notInMachine, two ways into one machine state may leave the model in different states
+test("review F2: a listed variable that differs between two ways into one machine state keeps them apart", () => {
+  expect(conform("merge", "machines/review.ts#finishesAlways"), 1, "reached by: the event skip (SKIP), the event join (JOIN)", "the event finish (FINISH) leads to");
+  expect(conform("merge", "machines/review.ts#uploadsFirst"), 0, "3 are steps of the model", "leaving out of the comparison h");
+});
+
+// Changes one file of the shop for one call, then puts it back. The change must change the file.
+function withFile<T>(file: string, change: (text: string) => string, run: () => T): T {
+  made ??= setup();
+  const f = path.join(made.shop, file);
+  const before = fs.readFileSync(f, "utf8");
+  const after = change(before);
+  if (after === before) throw new Error("the change leaves " + file + " as it is");
+  fs.writeFileSync(f, after);
+  try {
+    return run();
+  } finally {
+    fs.writeFileSync(f, before);
+  }
+}
+const SETTLE = "docs/state-machines/settle/Settle.tla";
+const swap = (from: string, to: string) => (text: string) => text.replace(from, to);
+
+// closure review of 2026-12-02, F9: when no action of Next names the event's operator, the check cannot tell which
+// steps of the model are the event's: exit 2 naming it, not exit 1 for a faithful machine
+test("closure F9: an event whose operator no action of Next names is exit 2, named, also for a faithful machine", () => {
+  const ownStep = swap('Pay == Ev_pay /\\ paid\' = TRUE\nWaive == Ev_waive /\\ UNCHANGED paid', 'Pay == state = "pending" /\\ state\' = "settled" /\\ paid\' = TRUE\nWaive == state = "pending" /\\ state\' = "settled" /\\ UNCHANGED paid');
+  expect(withFile(SETTLE, ownStep, () => conform("settle", "machines/review.ts#settleFaithful")), 2, 'the event "pay" cannot be checked: no action of Next names Ev_pay', "(Pay == Ev_pay /\\ ...)");
+  // a model with no generated part: the event next maps to the model's own Next
+  expect(conform("wizard", "machines/review.ts#wizard"), 2, 'the event "next" cannot be checked: its operator Next is the model\'s own Next', "run ledger scaffold, whose Ev_next names the event");
+});
+
+// closure review F10: the refusals that keep F1 and F7 closed outside the plain case
+test("closure F10: events with one step of state are exit 2 in the fallback and when one action names both", () => {
+  // Next is not a disjunction of named actions: the fallback, which cannot tell pay's step from waive's
+  const fbTwins = swap("Next == Pay \\/ Waive \\/ Stay", "Next == Pay \\/ Waive \\/ (Done /\\ UNCHANGED paid)");
+  expect(withFile(SETTLE, fbTwins, () => conform("settle", "machines/review.ts#waiveAsPaid")), 2, "it takes the same step of state as waive", "is not a disjunction of named actions, so the check cannot tell their steps apart");
+  const shared = swap("Pay == Ev_pay /\\ paid' = TRUE\nWaive == Ev_waive /\\ UNCHANGED paid\nStay == Done /\\ UNCHANGED paid\nNext == Pay \\/ Waive \\/ Stay", "Both == (Ev_pay /\\ paid' = TRUE) \\/ (Ev_waive /\\ UNCHANGED paid)\nStay == Done /\\ UNCHANGED paid\nNext == Both \\/ Stay");
+  expect(withFile(SETTLE, shared, () => conform("settle", "machines/review.ts#waiveAsPaid")), 2, "the action Both names it and waive", "give each event its own action");
+});
+
+test("closure F10 (F7): in the fallback, an event whose operator is the model's own Next is exit 2, named", () => {
+  const fb = swap("Next == Forward \\/ Back", 'Next == Forward \\/ (state = "two" /\\ state\' = "one")');
+  expect(withFile("docs/state-machines/wizard/Wizard.tla", fb, () => conform("wizard", "machines/review.ts#wizard")), 2, 'the event "next" cannot be checked: its operator Next is the model\'s own Next');
+});
+
+// closure review F11: the weaker check of the fallback says that it is in use
+test("closure F11: a run of the fallback says that a step no event names can pass for an event", () => {
+  const notice = "Next of docs/state-machines/expire/Expire.tla is not a disjunction of named actions of that file, so each event is checked as a step of Next with the event's change of state";
+  const fb = swap("Next == Pay \\/ Expire \\/ Stay", "Next == Pay \\/ Stay \\/ (\\E c \\in 1..2: Expire)");
+  expect(withFile("docs/state-machines/expire/Expire.tla", fb, () => conform("expire", "machines/review.ts#payRecorded")), 0, notice, "1 are steps of the model");
+  const plain = conform("expire", "machines/review.ts#payRecorded");
+  expect(plain, 0, "1 are steps of the model");
+  if (plain.out.includes("is not a disjunction of named actions")) throw new Error("the notice without the fallback:\n" + plain.out);
+});
+
+// closure review F13: the limit names the notInMachine cause and its remedy when the model lists variables
+test("closure F13: with notInMachine, the walk's limit names the listed variable's cause and the remedy", () => {
+  const notIn = (model: Record<string, unknown>) => {
+    model.notInMachine = ["listed", "afterDryRun"];
+  };
+  expect(withModel(notIn, () => conform("deletion", "machines/review.ts#leanCountsConfirms")), 2, "passed 5000 transitions", "context field clicks", "with notInMachine, a listed variable that the trace leaves at more than one value", "give the variable one value in Init (one code run per value), or let the machine hold it");
 });
 
 test("usage errors are exit 2, so that exit 1 means only a transition that is not a step of the model", () => {

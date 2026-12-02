@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { jsonResult, loadView, sh } from "./ledger.ts";
+import { actionName, camel, ident } from "./scaffold.ts";
 
 type J = Record<string, any>;
 type Io = { out: (s: string) => void; err: (s: string) => void };
@@ -41,6 +42,109 @@ export function withoutInvariants(cfg: string, names: string[]): string {
   let text = cfg;
   for (const [a, b] of cuts.reverse()) text = text.slice(0, a) + text.slice(b);
   return text;
+}
+
+// The name each walked event's action has in the wrapper module that conformConfig's config checks.
+const EVENT_ACTION = "LedgerEvent_";
+const CONFORM_NEXT = "LedgerConformNext";
+
+/**
+ * The code run's configuration rewritten to check the steps of LedgerConformNext, and the name of the model's next-state
+ * action. A SPECIFICATION must be defined in the spec as `Init /\ [][Next]_vars`, also as a list that starts with
+ * `/\ Init` (fairness may follow); INIT and NEXT
+ * are taken as they are.
+ *
+ * @param cfg - The text of the code run's configuration.
+ * @param spec - The text of the model's module.
+ * @returns The new configuration text and the name of the next-state action it replaced, or null when neither form is
+ * found.
+ */
+export function conformConfig(cfg: string, spec: string): { text: string; next: string } | null {
+  const masked = cfg.replace(/\(\*[\s\S]*?\*\)|\\\*[^\n]*|"(?:[^"\\\n]|\\.)*"/g, (m) => m.replace(/[^\n]/g, " "));
+  const words = [...masked.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)];
+  const after = (kw: string) => {
+    const i = words.findIndex((w) => w[0] === kw);
+    return i >= 0 && i + 1 < words.length && !CFG_KEYWORDS.has(words[i + 1][0]) ? { kw: words[i], name: words[i + 1] } : null;
+  };
+  const next = after("NEXT");
+  if (next) return { text: cfg.slice(0, next.name.index) + CONFORM_NEXT + cfg.slice(next.name.index + next.name[0].length), next: next.name[0] };
+  const sp = after("SPECIFICATION");
+  if (!sp) return null;
+  const def = new RegExp("^" + sp.name[0] + "\\s*==\\s*(?:/\\\\\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*/\\\\\\s*\\[\\]\\[\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\]_", "m").exec(spec);
+  if (!def) return null;
+  const end = sp.name.index + sp.name[0].length;
+  return { text: cfg.slice(0, sp.kw.index) + "INIT " + def[1] + "\nNEXT " + CONFORM_NEXT + cfg.slice(end), next: def[2] };
+}
+
+const blank = (s: string) => s.replace(/\(\*[\s\S]*?\*\)|\\\*[^\n]*|"(?:[^"\\\n]|\\.)*"/g, (m) => m.replace(/[^\n]/g, " "));
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The operator definitions of a module, each with its body (comments and strings blanked), and whether it takes
+ * parameters. A definition starts at the beginning of a line and ends where the next one, a declaration or the end of
+ * the module begins.
+ *
+ * @param spec - The text of a TLA+ module.
+ * @returns Each operator's name with its body.
+ */
+export function definitions(spec: string): Map<string, { params: boolean; body: string }> {
+  const text = blank(spec);
+  const heads = [...text.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)[ \t]*(\([^)]*\))?[ \t]*==/gm)];
+  const stops = [...text.matchAll(/^(?:={4,}|-{4,}|VARIABLES?\b|CONSTANTS?\b|ASSUME\b|THEOREM\b|LOCAL\b|INSTANCE\b|EXTENDS\b)/gm)].map((m) => m.index);
+  const out = new Map<string, { params: boolean; body: string }>();
+  heads.forEach((h, i) => {
+    const from = h.index + h[0].length;
+    const end = Math.min(heads[i + 1]?.index ?? text.length, ...stops.filter((s) => s > from));
+    out.set(h[1], { params: h[2] !== undefined, body: text.slice(from, end) });
+  });
+  return out;
+}
+
+/**
+ * The named actions of a next-state action: its disjuncts, and the disjuncts of each disjunct that is itself a
+ * disjunction of names, down to the actions; null when a disjunct is not a name this module defines without parameters.
+ *
+ * @param defs - The module's definitions.
+ * @param next - The name of the next-state action.
+ * @returns The actions, or null.
+ */
+export function actionsOf(defs: Map<string, { params: boolean; body: string }>, next: string): string[] | null {
+  // the disjuncts of a definition when each is an operator of the module without parameters, else null
+  const names = (name: string): string[] | null => {
+    const d = defs.get(name);
+    if (!d || d.params) return null;
+    const parts = d.body.trim().replace(/^\\\//, "").split("\\/").map((p) => p.trim());
+    return parts.every((p) => NAME.test(p) && defs.get(p)?.params === false) ? parts : null;
+  };
+  const out: string[] = [];
+  const seen = new Set<string>([next]);
+  const walk = (list: string[]): void => {
+    for (const n of list) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const sub = names(n);
+      if (sub) walk(sub);
+      else out.push(n);
+    }
+  };
+  const top = names(next);
+  if (!top) return null;
+  walk(top);
+  return out;
+}
+
+// The operators that an operator's body names, and theirs, through the whole module.
+function reaches(defs: Map<string, { params: boolean; body: string }>, name: string): Set<string> {
+  const seen = new Set<string>();
+  const visit = (n: string) => {
+    for (const w of defs.get(n)?.body.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? [])
+      if (defs.has(w) && !seen.has(w)) {
+        seen.add(w);
+        visit(w);
+      }
+  };
+  visit(name);
+  return seen;
 }
 
 // The project's XState, resolved from the machine's module so that the walk and the machine share one copy.
@@ -174,9 +278,10 @@ async function pool<T>(jobs: (() => Promise<T>)[], n: number): Promise<T[]> {
 }
 
 // A state of the walk: the machine's own snapshot, its key (state value, context and history), the model's values,
-// the observations of the model from the start (one per step that changed them) and the events that led here.
+// the observations of the model from the start (one per step that changed them, each with the action of its event)
+// and the events that led here.
 type Snap = { s: J; key: string; vars: J; model: string };
-type Node = Snap & { obs: J[]; events: J[] };
+type Node = Snap & { obs: J[]; events: J[]; mk: string };
 type Verdict = { status: number; result: J | null; output: string };
 
 /**
@@ -223,7 +328,83 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
     if (!Array.isArray(vars)) refuse("everystate gave no variables of " + m.model.spec + " (exit " + pv.status + "):\n" + pv.output.trim());
     const names = vars as string[];
     if (!names.includes("state")) refuse("the model " + m.model.spec + " has no variable \"state\", which holds the machine's state value; its variables: " + names.join(", "));
-    const ctxVars = names.filter((v) => v !== "state");
+    // variables of the model that the machine does not hold (the world around it, earlier runs): left out of every
+    // observation, so that everystate leaves them free; the ledger lists them, and the machine may not hold one
+    const notIn: string[] = m.model.notInMachine ?? [];
+    for (const v of notIn) if (v === "state" || !names.includes(v)) refuse("the model's notInMachine names " + JSON.stringify(v) + ", which is not a variable of the model " + m.model.spec + " other than state; its variables: " + names.join(", "));
+    const ctxVars = names.filter((v) => v !== "state" && !notIn.includes(v));
+
+    // Each walked event is checked as a step of the model's action for it: the event's type is the ledger's event id
+    // in capitals with "_" for "-" (X_ACCEPTS is x-accepts). Its operator is the one scaffold writes for the event
+    // (Ev_x_accepts), or, in a model with no generated part, the action named after the event (XAccepts). Its step is
+    // a step of that operator and of the actions of Next that name it (eventExprs).
+    if (!fs.existsSync(spec)) refuse("no model file " + m.model.spec);
+    const specText = fs.readFileSync(spec, "utf8");
+    const defines = (op: string) => new RegExp("^" + op + "\\s*(\\(|==)", "m").test(specText);
+    const actionOf = new Map<string, string>();
+    for (const e of m.events ?? []) {
+      const op = [actionName(e.id), camel(e.id)].find(defines);
+      if (op) actionOf.set(e.id, op);
+    }
+    const eventIds: string[] = (m.events ?? []).map((e: J) => e.id);
+    const defs = definitions(specText);
+    // events whose cells share a step of state: only the hand part's actions tell their steps apart
+    const stepsOf = (id: string): string[] => (m.cells ?? []).filter((c: J) => c.event === id).flatMap((c: J) => c.results.filter((r: J) => r.outcome === "moves" || r.outcome === "unspecified").map((r: J) => c.state + " " + r.to));
+    const twinsOf = (id: string): string[] => {
+      const mine = new Set(stepsOf(id));
+      return eventIds.filter((o) => o !== id && stepsOf(o).some((s) => mine.has(s)));
+    };
+    // For each event, the formula of its step in the wrapper, or why there is none. With Next a disjunction of named
+    // actions: the event's operator and the actions that name it, so that no other action's step passes for it.
+    // Otherwise: a step of Next with the event's operator, refused for events that share a step of state.
+    const RESERVED = new Set(["Init", "Next", "Spec", "vars", "TypeOK"]);
+    // an operator that is the model's own Init, Next or Spec is not an event's action: a model with no generated part
+    // and an event named next or init needs the generated part, whose Ev_next is the event's operator
+    const reserved = (id: string, op: string, next: string) => "its operator " + op + " is the model's own " + op + ", not an action of " + next + "; run ledger scaffold, whose " + actionName(id) + " names the event, and write the event's action with it";
+    let fallback = false;
+    const eventExprs = (next: string): Map<string, { expr?: string; why?: string }> => {
+      const acts = actionsOf(defs, next);
+      fallback = acts === null;
+      const out = new Map<string, { expr?: string; why?: string }>();
+      for (const [id, op] of actionOf) {
+        const twins = twinsOf(id);
+        if (RESERVED.has(op) || op === next) {
+          out.set(id, { why: reserved(id, op, next) });
+          continue;
+        }
+        if (!acts) {
+          if (twins.length) out.set(id, { why: "it takes the same step of state as " + twins.join(", ") + " in the ledger's table, and " + next + " is not a disjunction of named actions, so the check cannot tell their steps apart; write " + next + " as A \\/ B \\/ ..." });
+          else out.set(id, { expr: next + " /\\ " + op });
+          continue;
+        }
+        const users = acts.filter((a) => a === op || reaches(defs, a).has(op));
+        const shared = users.filter((a) => twins.some((tw) => actionOf.has(tw) && (a === actionOf.get(tw) || reaches(defs, a).has(actionOf.get(tw) as string))));
+        if (shared.length) out.set(id, { why: "the action " + shared[0] + " names it and " + twins.join(", ") + ", which take the same step of state in the ledger's table, so the check cannot tell their steps apart; give each event its own action" });
+        // always a conjunction: everystate names a wrapper action that is only a name after that name
+        else if (acts.includes(op)) out.set(id, { expr: next + " /\\ " + op });
+        else if (users.length) out.set(id, { expr: op + " /\\ (" + users.join(" \\/ ") + ")" });
+        // no action names the operator: the check cannot tell which steps of the model are this event's, unless the
+        // table says the event never moves
+        else if (stepsOf(id).length || !m.cells?.length) out.set(id, { why: "no action of " + next + " names " + op + ", so the check cannot tell which steps of the model are this event's; write the event's action with it (" + camel(id) + " == " + op + " /\\ ...)" });
+        else out.set(id, { expr: op + " /\\ FALSE" });
+      }
+      return out;
+    };
+    let exprs = new Map<string, { expr?: string; why?: string }>();
+    const eventAction = (e: J): string => {
+      const id = String(e.type).toLowerCase().replace(/_/g, "-");
+      if (!eventIds.includes(id)) refuse("the event " + JSON.stringify(e.type) + " of the machine " + name + " names no event of the machine " + JSON.stringify(m.id) + " in the ledger, so the check cannot tell which step of the model it must be; name each event after its ledger id in capitals with \"_\" for \"-\" (x-accepts is X_ACCEPTS). The ledger's events: " + eventIds.join(", "));
+      if (!actionOf.has(id)) refuse("the model " + m.model.spec + " has no action for the event " + JSON.stringify(id) + ": neither " + actionName(id) + " (scaffold writes it) nor " + camel(id) + "; run ledger scaffold again");
+      const x = exprs.get(id);
+      if (x?.why) refuse("the event " + JSON.stringify(id) + " cannot be checked: " + x.why);
+      return EVENT_ACTION + ident(id);
+    };
+    // the module that conformConfig's configs check: one action for each event, a step of the model and of the event
+    const mod = path.basename(spec, ".tla");
+    const wrapper = () =>
+      "---- MODULE LedgerConform ----\nEXTENDS " + mod + "\n" +
+      [...exprs].filter(([, x]) => x.expr).map(([id, x]) => EVENT_ACTION + ident(id) + " == " + x.expr + "\n").join("") +
+      CONFORM_NEXT + " == " + ([...exprs].filter(([, x]) => x.expr).map(([id]) => EVENT_ACTION + ident(id)).join(" \\/ ") || "FALSE") + "\n====\n";
 
     // the model's words: the view's label for a state, with its values
     const raw = (v: J) => Object.entries(v).map(([k, x]) => k + " = " + JSON.stringify(x)).join(", ");
@@ -241,6 +422,10 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
       return ev ? ev.name + " (" + e.type + ")" : String(e.type);
     };
     const actionWords = (a: string) => {
+      if (a.startsWith(EVENT_ACTION)) {
+        const ev = (m.events ?? []).find((x: J) => EVENT_ACTION + ident(x.id) === a);
+        if (ev) return ev.name;
+      }
       try {
         const s = view.step?.(a);
         if (typeof s === "string") return s;
@@ -261,6 +446,7 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
       if (s.children && Object.keys(s.children).length) refuse("the machine holds an actor (" + Object.keys(s.children).join(", ") + ")" + at + ", which the walk cannot map");
       const context: J = s.context ?? {};
       for (const [k, v] of Object.entries(context)) {
+        if (notIn.includes(k)) refuse("the machine holds " + JSON.stringify(k) + at + ", which the model's notInMachine leaves out of the comparison; take it out of notInMachine, so that it is compared");
         // a field the model lacks may be undefined (JSON leaves it out); a model variable may not
         if (v === undefined && !ctxVars.includes(k)) continue;
         const bad = notJson(v);
@@ -268,7 +454,7 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
       }
       const o: J = { state: s.value };
       for (const v of ctxVars) {
-        if (!(v in context)) refuse("the model's variable " + JSON.stringify(v) + " has no context field of that name in the machine " + name + at + "; name the context field after the variable");
+        if (!(v in context)) refuse("the model's variable " + JSON.stringify(v) + " has no context field of that name in the machine " + name + at + "; name the context field after the variable, or, when the machine does not hold it (the world around the machine, an earlier run), list it in the model's notInMachine");
         o[v] = context[v];
       }
       const r = { s, key: JSON.stringify([s.value, context, machine.getPersistedSnapshot(s).historyValue ?? null]), vars: o, model: JSON.stringify(o) };
@@ -291,21 +477,31 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
       return Object.values(adj[node.key]?.transitions ?? {});
     };
 
-    const checkTrace = async (cfg: string, i: number, lines: J[], bounds: boolean): Promise<Verdict> => {
+    const checkTrace = async (dir: string, i: number, lines: J[], bounds: boolean): Promise<Verdict> => {
+      const behavior = notIn.length && bounds ? ["-behavior"] : [];
       const f = path.join(scratch, i + ".jsonl");
-      fs.writeFileSync(f, lines.map((l) => JSON.stringify({ state: l })).join("\n") + "\n");
-      const r = await sh(engine.file, ["conform", "-json", ...(bounds ? [] : ["-noconstraints"]), "-config", cfg, "-trace", f, spec], { cwd: folder });
+      fs.writeFileSync(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+      const r = await sh(engine.file, ["conform", "-json", ...behavior, ...(bounds ? [] : ["-noconstraints"]), "-config", path.join(dir, "conform.cfg"), "-trace", f, path.join(dir, "LedgerConform.tla")], { cwd: dir });
       return { status: r.status, result: jsonResult(r.output), output: r.output };
     };
 
     const lines: string[] = [];
     let traces = 0;
-    for (const codeRun of codeRuns) {
+    for (const [ri, codeRun] of codeRuns.entries()) {
       // the rules the code run expects to break are left out: the machine keeps those findings on purpose
       const leaveOut: string[] = codeRun.rules.filter((r: J) => r.expect === "breaks").map((r: J) => r.rule);
-      const cfg = path.join(scratch, codeRun.config);
-      fs.writeFileSync(cfg, withoutInvariants(fs.readFileSync(path.join(folder, codeRun.config), "utf8"), leaveOut));
-      const against = m.model.spec + " with " + codeRun.config + (leaveOut.length ? ", leaving out " + leaveOut.join(", ") + ", which the code run expects to break" : "");
+      const cc = conformConfig(withoutInvariants(fs.readFileSync(path.join(folder, codeRun.config), "utf8"), leaveOut), specText);
+      if (!cc) return refuse("the config " + codeRun.config + " names no NEXT, and no SPECIFICATION that " + m.model.spec + " defines as Init /\\ [][Next]_vars, so the check cannot find the model's steps");
+      if (!defines(cc.next)) refuse(m.model.spec + " defines no " + cc.next + ", the next-state action of " + codeRun.config);
+      // the model's modules, the wrapper and the config in a folder of their own
+      const cfg = path.join(scratch, "run" + ri);
+      fs.mkdirSync(cfg);
+      for (const t of fs.readdirSync(folder)) if (t.endsWith(".tla")) fs.copyFileSync(path.join(folder, t), path.join(cfg, t));
+      exprs = eventExprs(cc.next);
+      fs.writeFileSync(path.join(cfg, "LedgerConform.tla"), wrapper());
+      fs.writeFileSync(path.join(cfg, "conform.cfg"), cc.text);
+      const against = m.model.spec + " with " + codeRun.config + (leaveOut.length ? ", leaving out " + leaveOut.join(", ") + ", which the code run expects to break" : "") + (notIn.length ? ", leaving out of the comparison " + notIn.join(", ") + ", which the machine does not hold" : "");
+      if (fallback) io.out("conform: " + cc.next + " of " + m.model.spec + " is not a disjunction of named actions of that file, so each event is checked as a step of " + cc.next + " with the event's change of state: a step of the model that no event names can pass for an event\n");
       if (!codeRun.checked) io.out("conform: the run " + codeRun.config + " of " + m.id + " has not been checked: run ledger runs, so that the model this check trusts is checked itself\n");
       const fail = (head: string, node: Node | null, step: { event: J; vars: J } | null, v: Verdict): number => {
         io.out("conform: " + m.id + ": " + head + " (" + against + "):\n");
@@ -321,7 +517,7 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
           io.out("  the model's steps here, its bounds aside: " + (allowed.length ? allowed.join("; ") : "none") + "\n");
         }
         io.out("  the model's bounds: " + m.model.bounds + "\n");
-        io.out("  everystate: " + (res.message ?? v.output.trim()) + "\n");
+        io.out("  everystate: " + String(res.message ?? v.output.trim()).replace(new RegExp(EVENT_ACTION + "[A-Za-z0-9_]+", "g"), actionWords) + "\n");
         return 1;
       };
       // 0: a step of the model; 20 or 12: not one, unless the trace without the model's bounds conforms, so the step
@@ -337,15 +533,24 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
         return refuse("everystate conform -noconstraints exited " + u.status + " (" + against + "):\n" + u.output.trim());
       };
 
+      // With notInMachine the machine's state does not fix the model's: the model's listed values, when everystate
+      // finds one state of the model for the trace, else the whole trace, keep apart the ways the walk must not merge.
+      const modelKey = (v: Verdict, obs: J[]): string => {
+        if (!notIn.length) return "";
+        const b = v.result?.behavior;
+        if (v.result?.candidates === 1 && Array.isArray(b) && b.length) return JSON.stringify(notIn.map((x) => b[b.length - 1].state?.[x]));
+        return JSON.stringify(obs);
+      };
+      const walkKey = (n: Node) => n.key + "\n" + n.mk;
       const s0 = snap(machine.getInitialSnapshot(scope));
-      const start: Node = { ...s0, obs: [s0.vars], events: [] };
-      const j0 = await judge([s0.vars]);
+      const j0 = await judge([{ state: s0.vars }]);
+      const start: Node = { ...s0, obs: [{ state: s0.vars }], events: [], mk: modelKey(j0.v, [{ state: s0.vars }]) };
       if (j0.kind !== "step") return fail("the machine starts in a state that the model does not start in", null, { event: {}, vars: s0.vars }, j0.v);
 
       // Breadth first, each state of the machine expanded once from its own snapshot. A step that changes a model
       // value is checked and its target followed only when it is a step of the model; a step that changes none is
       // followed without a check (every TLA+ spec allows a step that changes none of its variables).
-      const seen = new Map<string, Node>([[start.key, start]]);
+      const seen = new Map<string, Node>([[walkKey(start), start]]);
       let layer = [start];
       let transitions = 0;
       let quiet = 0;
@@ -354,8 +559,8 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
         const fresh: { node: Node; event: J; to: Snap }[] = [];
         const next: Node[] = [];
         const admit = (n: Node) => {
-          if (seen.has(n.key)) return;
-          seen.set(n.key, n);
+          if (seen.has(walkKey(n))) return;
+          seen.set(walkKey(n), n);
           next.push(n);
         };
         for (const node of layer) {
@@ -366,15 +571,16 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
             if (++transitions > LIMIT) {
               const count = (f: (n: Node) => unknown) => new Set([...seen.values()].map((n) => JSON.stringify(f(n)))).size;
               const fields = [["the state value", count((n) => n.s.value)] as const, ...Object.keys(node.s.context ?? {}).map((k) => ["context field " + k, count((n) => n.s.context?.[k])] as const)].filter(([, c]) => c > 1).sort((a, b) => b[1] - a[1]);
-              refuse("the walk of the machine " + name + " passed " + LIMIT + " transitions from " + seen.size + " states and has not ended; the values that kept changing: " + fields.map(([f, c]) => f + " (" + c + " values)").join(", ") + ". A value that never repeats (a timestamp, an id, a count with no bound) keeps the walk going: bound it in the model with a CONSTRAINT, or keep it out of the machine's context");
+              refuse("the walk of the machine " + name + " passed " + LIMIT + " transitions from " + seen.size + " states and has not ended; the values that kept changing: " + fields.map(([f, c]) => f + " (" + c + " values)").join(", ") + ". A value that never repeats (a timestamp, an id, a count with no bound) keeps the walk going: bound it in the model with a CONSTRAINT, or keep it out of the machine's context" + (notIn.length ? "; with notInMachine, a listed variable that the trace leaves at more than one value keeps every way into a state of the machine apart, so a machine with a cycle never ends: give the variable one value in Init (one code run per value), or let the machine hold it" : ""));
             }
             if (to.model === node.model) {
               quiet++;
-              admit({ ...to, obs: node.obs, events: [...node.events, t.event] });
+              admit({ ...to, obs: node.obs, events: [...node.events, t.event], mk: node.mk });
             } else fresh.push({ node, event: t.event, to });
           }
         }
-        const verdicts = await pool(fresh.map((f) => () => judge([...f.node.obs, f.to.vars])), Math.max(1, os.availableParallelism()));
+        const observe = (f: { event: J; to: Snap }) => ({ action: eventAction(f.event), state: f.to.vars });
+        const verdicts = await pool(fresh.map((f) => () => judge([...f.node.obs, observe(f)])), Math.max(1, os.availableParallelism()));
         const bad = verdicts.findIndex((j) => j.kind === "fails");
         if (bad >= 0) {
           const f = fresh[bad];
@@ -385,7 +591,10 @@ async function check(input: { ledger: J; root: string; machine: string; module: 
         }
         fresh.forEach((f, i) => {
           if (verdicts[i].kind === "bounds") outside++;
-          else admit({ ...f.to, obs: [...f.node.obs, f.to.vars], events: [...f.node.events, f.event] });
+          else {
+            const obs = [...f.node.obs, observe(f)];
+            admit({ ...f.to, obs, events: [...f.node.events, f.event], mk: modelKey(verdicts[i].v, obs) });
+          }
         });
         layer = next;
       }

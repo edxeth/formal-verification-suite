@@ -101,6 +101,12 @@ test("33, 38, 51, 53 and 54 all = the sequence, idempotent, writes only its own 
     const q = quiet();
     const c1 = await main(["all", A.file], t, q.io);
     if (c1 !== 0) throw new Error("all exit " + c1 + ": " + q.o.join(""));
+    // bird trial problem 14: all exits 0 with open work, and says how much is open
+    const cq = quiet();
+    await main(["check", A.file, "--json"], t, cq.io);
+    const open = JSON.parse(cq.o.join("")).open.length;
+    const tail = open ? "all: wrote the report and the page; " + open + " items are still open: ledger check " + A.file + " --done lists them\n" : "all: wrote the report and the page; nothing is open\n";
+    if (q.o[q.o.length - 1] !== tail) throw new Error("all's last line " + show(q.o[q.o.length - 1]) + ", want " + show(tail));
     for (const step of ["check", "pictures", "runs", "report", "page"]) {
       const c = await main([step, B.file], t, quiet().io);
       if (c !== 0) throw new Error(step + " exit " + c);

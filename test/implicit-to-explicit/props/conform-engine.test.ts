@@ -30,10 +30,12 @@ async function run(start: number, step: number, free: number): Promise<{ code: n
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "conform-engine-")));
   fs.mkdirSync(path.join(root, "m"));
   fs.writeFileSync(path.join(root, "m", "MC_code.cfg"), "SPECIFICATION Spec\n");
+  // the actions conform names for the checkout's events (PAY is Pay); the fake everystate never reads the module
+  fs.writeFileSync(path.join(root, "m", "M.tla"), "---- MODULE M ----\nPay == TRUE\nPayFailed == TRUE\nShip == TRUE\nNext == Pay \\/ PayFailed \\/ Ship\nSpec == Init /\\ [][Next]_vars\n====\n");
   fs.writeFileSync(path.join(root, "m", "view.mjs"), "export const state = (v) => v.state.payment;\n");
   const fake = path.join(root, "everystate");
   fs.writeFileSync(fake, FAKE, { mode: 0o755 });
-  const ledger = { machines: [{ id: "checkout", events: [], model: { spec: "m/M.tla", view: "m/view.mjs", bounds: "One checkout.", rules: [{ id: "ShipsOnlyPaid", says: "The shop ships only a paid checkout." }], runs: [{ kind: "code", config: "MC_code.cfg", rules: [], checked: {} }] } }] };
+  const ledger = { machines: [{ id: "checkout", events: [{ id: "pay", name: "pay" }, { id: "pay-failed", name: "a payment fails" }, { id: "ship", name: "ship" }], model: { spec: "m/M.tla", view: "m/view.mjs", bounds: "One checkout.", rules: [{ id: "ShipsOnlyPaid", says: "The shop ships only a paid checkout." }], runs: [{ kind: "code", config: "MC_code.cfg", rules: [], checked: {} }] } }] };
   Object.assign(process.env, { FAKE_START: String(start), FAKE_STEP: String(step), FAKE_FREE: String(free) });
   const o: string[] = [];
   const io = { out: (s: string) => void o.push(s), err: (s: string) => void o.push(s) };

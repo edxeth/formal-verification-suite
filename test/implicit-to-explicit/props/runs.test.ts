@@ -111,6 +111,9 @@ test("35, 36, 37 and the third batch: runs reads verdicts exactly, ignores an un
       if (show(c.verdicts) !== show(expected)) throw new Error("verdicts " + show(c.verdicts) + " want " + show(expected));
       for (const r of run.rules) if (expected.find((x: J) => x.rule === r.rule).verdict !== r.expect) wantFail = true;
       const breaks = c.verdicts.some((v: J) => v.verdict === "breaks");
+      // bird trial problem 11: a run that passes still prints its verdicts, one line per run
+      const line = 'runs: machine "' + m.id + '", config "' + run.config + '": ' + c.verdicts.map((v: J) => v.rule + " " + v.verdict).join(", ") + ", 1234 states\n";
+      if (!q.o.includes(line)) throw new Error("no line " + show(line) + " in " + show(q.o));
       if (("path" in c) !== breaks) throw new Error("path present " + ("path" in c) + " with breaks " + breaks);
     });
     if ((code === 1) !== wantFail) throw new Error("exit " + code + " want fail " + wantFail + ": " + q.o.join(""));

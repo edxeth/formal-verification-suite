@@ -5,6 +5,7 @@ import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { validate } from "../../../skills/implicit-to-explicit/scripts/validate.ts";
 import { outline, outlineFastCheck } from "../../../skills/implicit-to-explicit/scripts/agent.ts";
+import { testRunner } from "../../../skills/implicit-to-explicit/scripts/ledger.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -265,6 +266,32 @@ test("outline --fast-check: one command per step in order, the table's states, m
     if (anyAssumed && (firstAssumed < 0 || firstAssumed > lines.findIndex((x) => x.startsWith("import ")))) throw new Error("the assumed step is not marked first");
     if (!text.includes("assert.equal(lossHappened(real), false, " + litOf(m.loss) + ");")) throw new Error("the final assertion is not on the loss");
   }, { testCases: 40 }));
+
+// bird trial problem 10: the outline imported node:test in a vitest project and its Model held only the state
+test("outline --fast-check imports test from the project's runner and marks the hand part's variables as missing", () =>
+  hegel.test((tc) => {
+    const g = drawLedger(tc, { minMachines: 1, modelled: true });
+    const m = g.ledger.machines[0];
+    const ref = m.id + "/" + m.leads[0].id;
+    const imports: Record<string, string | null> = { node: 'import { test } from "node:test";', vitest: 'import { test } from "vitest";', bun: 'import { test } from "bun:test";', jest: null };
+    for (const [runner, line] of Object.entries(imports)) {
+      const text = outlineFastCheck(g.ledger, ref, runner as "node");
+      const tests = text.split("\n").filter((x) => x.startsWith("import { test }"));
+      if (show(tests) !== show(line ? [line] : [])) throw new Error(runner + ": " + show(tests));
+      if (!text.includes("// TODO(model): add the variables of the hand part of " + m.model.spec)) throw new Error(runner + ": no TODO(model)");
+    }
+  }, { testCases: 10 }));
+
+test("testRunner reads the project's package.json: vitest, jest, bun test, else node:test", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-runner-"));
+  const cases: [J | null, string][] = [[null, "node"], [{ devDependencies: { vitest: "4" } }, "vitest"], [{ dependencies: { jest: "30" } }, "jest"], [{ scripts: { test: "bun test ./tests" } }, "bun"], [{ scripts: { test: "node --test" } }, "node"]];
+  for (const [pkg, want] of cases) {
+    fs.rmSync(path.join(dir, "package.json"), { force: true });
+    if (pkg) fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg));
+    if (testRunner(dir) !== want) throw new Error(show(pkg) + ": " + testRunner(dir));
+  }
+  fs.rmSync(dir, { recursive: true });
+});
 
 test.after(() => {
   if (tsCount === 0) return fs.rmSync(tsDir, { recursive: true }); // the test was filtered out

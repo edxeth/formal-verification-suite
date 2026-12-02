@@ -23,11 +23,11 @@ FILE="docs/state-machines.json"
 ```
 
 - **The finish line.** First finish the sweep: read every area in scope, record each machine you find, and write each bug you see as a lead of its machine before you write its test. The run ends when `"$L" check "$FILE" --done` exits 0, or exits 2 with only questions for the owner left. Before `all`, re-trace each finding with a fresh read, as "Finding or lead" says: `next` cannot see that step. Then run `all` on either ending, and see that the report and the page were written. End your final message with the last output of `next`.
-- Run `next` after each piece of work and do what it names, until it says that nothing is open, or names only questions that wait for the owner. The rules live in `check`, and `next` reads them for you.
+- Run `next` after each piece of work and do what it names (it names unread areas after machines: read them before you trace, as the sweep says), until it says that nothing is open, or names only questions that wait for the owner. The rules live in `check`, and `next` reads them for you.
 - When the user or the task sets a limit of time or size, the run covers fewer machines, each one in full: take the worst-ranked machine through its trace, its model and its attempts before the next machine starts, and leave the rest `pending`. A limit ends the run only when it is used up. The clock (`date`) is the only measure of time, and the count of your steps is not: note the time at the start, and while the clock shows time left and `next` names work that is not a question, go on. Your report then lists the machines finished, every open item and the areas not read.
-- Run `check` after each edit, and read the ledger in small parts, through `show FILE <id>` and `list FILE --open`.
+- Run `check` after each edit. Never read or write the whole ledger: read it through `show FILE <id>` and `list FILE --open`, and change it with `set FILE PATH VALUE`.
 - Read [`references/ledger.md`](references/ledger.md) before you write the first field: the format, every command, the rules by number.
-- The `--scope` of `init` is the area the user named, or else the whole repository, and what the run leaves out, in plain words. Put the ledger in `docs/`, or where the project keeps its design documents.
+- The `--scope` of `init` is the area the user named, or else the whole repository, and what the run leaves out, in plain words. Put the ledger where the project keeps its design documents, often `docs/`; `init` refuses a folder that a site publishes until the owner says yes.
 
 ## Sweep
 
@@ -46,7 +46,7 @@ For each machine that `next` names:
 
 1. **Carriers and writers.** Each value that carries the state (a field, a column, a variable, a handle, an order of calls), and each place that writes one, with who runs it.
 2. **States.** The states the code means, and each combination the values can hold that the code does not mean, as a `no meaning` state. Three booleans hold eight; when the code means four, the other four have no meaning.
-3. **Events.** Each thing that can happen to the entity, also the event that creates it.
+3. **Events.** Each thing that can happen to the entity, also the event that creates it. Give each outcome its own event (the payment succeeds, the payment fails), not one event whose data decides.
 4. **Cells.** For each state and event, read the handler as it runs in that state: `moves`; `refused` at the check that rejects it; `unspecified` when no check in the handler reads this state, so the unguarded code decides (a lead); `cannot happen` when the event cannot arrive. A cell holds one event; orders of events are leads.
 5. **Kinds.** Run every kind and every parity of [`references/state-bugs.md`](references/state-bugs.md) over the machine. Each hit is a lead; a kind with none says why.
 6. **Treatment.** `left as is`, with its reason, only when all of this holds: two phases, one writer, no point where other code runs between a read and the write that follows, and every lead cleared. Its table and its `kinds` are filled as for a modelled machine. A machine the project already checks keeps `verify skill`. `modelled` for every other machine.
@@ -98,7 +98,7 @@ Write each answer with `answer`. Answers come only from the owner: with nobody t
 - **Make each machine explicit**, in rank order, by [`references/make-explicit.md`](references/make-explicit.md). It changes only cells that have an answer. An XState machine passes `"$L" conform FILE --machine ID --xstate MODULE#EXPORT`, which checks each of its transitions against the model; `make-explicit.md` says how.
 - **`changed FILE` is the gate for later edits**: after you edit code, it names each machine whose cited code changed since the ledger's `commit`. Trace those again and run their checks before you move the ledger's `commit`. `runs` is the check for modelled machines; a `verify skill` machine is checked by its own recorded command. This skill writes no verify skill for a machine.
 - **`note FILE`** prints one line for the project's `AGENTS.md`. Add it only when the owner says yes.
-- **Keep the project's formatter off the generated files** (the ledger, `state-machines.md`, `state-machines/`): the tool writes them byte for byte. An ignore list is a check of the project, so ask the owner before you change one.
+- **Keep the project's formatter off the generated files** (the ledger, `state-machines.md`, `state-machines/`): the tool writes them byte for byte. An ignore list is a check of the project, so ask the owner before you change one: a question with `leads: []`.
 
 ## Requirements
 

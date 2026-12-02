@@ -97,7 +97,9 @@ const lit = (s: string) => JSON.stringify(s).replace(/\u2028/g, "\\u2028").repla
 
 // The test of a lead as TypeScript on fast-check's commands and scheduler. Text only: the tool does not
 // depend on fast-check. The model side comes from the table; the real side is a marked place.
-export function outlineFastCheck(l: J, ref: string): string {
+export type Runner = "node" | "vitest" | "jest" | "bun";
+const TEST_IMPORT: Record<Runner, string | null> = { node: 'import { test } from "node:test";', vitest: 'import { test } from "vitest";', bun: 'import { test } from "bun:test";', jest: null };
+export function outlineFastCheck(l: J, ref: string, runner: Runner = "node"): string {
   const { m, lead, run, why, rule, start, steps, stateName } = plan(l, ref);
   const first = start ?? { state: null, label: "the lead names no state" };
   const o: string[] = [];
@@ -112,7 +114,9 @@ export function outlineFastCheck(l: J, ref: string): string {
     if (lead.assumes) o.push("//   " + cm(lead.assumes));
     for (const [s, k] of assumed) o.push("//   step " + (k + 1) + " (" + cm(s.step) + "): " + s.assumed);
   }
-  o.push('import assert from "node:assert/strict";', 'import { test } from "node:test";', 'import fc, { type AsyncCommand } from "fast-check";', "");
+  const testImport = TEST_IMPORT[runner];
+  o.push('import assert from "node:assert/strict";', ...(testImport ? [testImport] : ["// jest gives test as a global"]), 'import fc, { type AsyncCommand } from "fast-check";', "");
+  if (m.model) o.push("// TODO(model): add the variables of the hand part of " + cm(m.model.spec) + " to Model, each with its value at the start, and set them in each step");
   o.push("type Model = { state: string | null };");
   o.push("type Real = Record<string, unknown>; // TODO(real code): the project's objects under test", "");
   steps.forEach((s, k) => {

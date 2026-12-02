@@ -113,11 +113,12 @@ test("scaffold: the module checks with the real checker, and its states and step
     // every rule scaffold adds is a type rule, or has a run that breaks it
     for (const r of sc.rules) if (r.kind !== "type" && !sc.runs.some((x) => x.rules.some((y: J) => y.rule === r.id && y.expect === "breaks"))) throw new Error("no breaking run for " + r.id);
     if (res.status !== (dl ? "deadlock" : "ok")) throw new Error("code run " + show(res) + " want deadlock " + dl);
-    // one reaches run: the end state is reached exactly when the table reaches it
+    // one reaches run: the end state, or with no end state the table's farthest state, is reached exactly when the table reaches it
     const reach = sc.runs.find((r) => r.kind === "reaches");
+    if (!m.states.some((s: J) => s.kind === "end") && want.states.length > 1 && !reach) throw new Error("no reaches run for a machine without an end state");
     if (reach) {
       const rr = JSON.parse(checker(dir, reach.config, "M1.tla", ["-json", "-deadlock"]));
-      const sid = m.states.find((s: J) => s.kind === "end" && reach.config === "MC_reaches_" + s.id.replace(/-/g, "_") + ".cfg").id;
+      const sid = m.states.find((s: J) => reach.config === "MC_reaches_" + s.id.replace(/-/g, "_") + ".cfg").id;
       if ((rr.status === "invariant") !== want.states.includes(sid)) throw new Error("reaches " + show(rr) + " for " + sid);
     }
     fs.rmSync(dir, { recursive: true });
@@ -226,6 +227,23 @@ test("scaffold: an end state may stay, a reachable state with no way out is the 
     if (expect !== (stuckKind === "end" ? "holds" : "breaks") || res.status !== (stuckKind === "end" ? "ok" : "deadlock")) throw new Error(stuckKind + ": expect " + expect + ", checker " + show(res));
     fs.rmSync(dir, { recursive: true });
   }
+});
+
+// bird trial problems 6 and 14: a machine with no end state got no reaches run (rule 11 then asked for one) and a
+// generated part with DoneOn and "state \in {}" that meant nothing
+test("scaffold: a machine without an end state gets a reaches run for the farthest state, and no DoneOn", () => {
+  const m = { id: "m", name: "M", leads: [], states: [{ id: "a", name: "A", kind: "start" }, { id: "b", name: "B", kind: "normal" }, { id: "c", name: "C", kind: "normal" }], events: [{ id: "go", name: "go" }],
+    cells: [{ state: "a", event: "go", results: [{ outcome: "moves", to: "b" }] }, { state: "b", event: "go", results: [{ outcome: "moves", to: "c" }] }, { state: "c", event: "go", results: [{ outcome: "moves", to: "a" }] }] };
+  const sc = scaffold(m, "M1.tla");
+  const reach = sc.runs.filter((r) => r.kind === "reaches");
+  if (reach.length !== 1 || reach[0].config !== "MC_reaches_c.cfg" || reach[0].rules[0].rule !== "NeverReachesC") throw new Error("reaches runs " + show(reach));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-scaffold-noend-"));
+  for (const f of sc.files) fs.writeFileSync(path.join(dir, f.name), merge(f.name, null, f.comment, f.body, f.head, f.tail));
+  const mod = fs.readFileSync(path.join(dir, "M1.tla"), "utf8");
+  if (mod.includes("DoneOn") || mod.includes("\\in {}") || fs.readFileSync(path.join(dir, "MC_code.cfg"), "utf8").includes("DoneOn")) throw new Error("DoneOn or an empty end set:\n" + mod);
+  if (JSON.parse(checker(dir, "MC_reaches_c.cfg", "M1.tla", ["-json"])).status !== "invariant") throw new Error("the reaches run does not break");
+  if (JSON.parse(checker(dir, "MC_code.cfg", "M1.tla", ["-json"])).status !== "ok") throw new Error("the code run fails");
+  fs.rmSync(dir, { recursive: true });
 });
 
 test("ninth batch: scaffold refuses only on errors its own model adds; a lead naming a hand-written rule does not block it", () =>

@@ -317,7 +317,7 @@ export function renderReport(l: J, ledgerDir: string): string {
   o.push("## Questions", "");
   for (const q of l.questions) {
     o.push("### " + e(q.id) + ": " + e(q.asks), "");
-    o.push("- Leads: " + q.leads.map(e).join(", "));
+    o.push("- Leads: " + (q.leads.length ? q.leads.map(e).join(", ") : "none, a question about the run itself"));
     for (const op of q.options ?? []) o.push("- Option " + e(op.id) + ": " + e(op.text));
     o.push("- Recommended: " + e(recommendedText(q)), "- Because: " + e(q.because));
     if (q.at) o.push("- At: " + list(q.at));
