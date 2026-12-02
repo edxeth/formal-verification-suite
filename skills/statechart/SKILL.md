@@ -14,7 +14,7 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the 
 
 ### TLA+ models
 
-Work in a scratch folder outside the repo, write a TLA+ spec and its config, and run:
+Work in a scratch folder outside the repo, write a TLA+ spec and its config, and run the command below. Run a model that a repo keeps where it lives, with `--out` outside the repo: `JAVA` picks the everystate that a `package.json` at or above the spec's folder pins, else this machine's fallback (`"$JAVA" --which FOLDER` prints which), so a copy outside the repo runs the fallback. The command writes nothing beside the spec when `--out` is elsewhere.
 
 ```sh
 <skill dir>/scripts/statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
@@ -43,7 +43,7 @@ Run against a `.lean` file pinned to Lean `v4.36.0`, or a standalone `.lean` fil
 ### Write the spec
 
 - Write each rule the operator agrees to as an `INVARIANT`. A rule can check a screen, a result, a stored value, or a message. Add any variable a rule needs, and never weaken a rule to make it hold.
-- Write `Next` as a disjunction of actions, such as `YouPressPlay \/ YouPressStop`. Otherwise TLC names every step `Next`.
+- Write `Next` as a disjunction of actions, such as `YouPressPlay \/ YouPressStop`. Otherwise TLC names every step `Next`. Put a quantifier over a state variable inside a named action, such as `RenewAny == \E c \in alive : Renew(c)`: written in `Next` itself, it names its steps `Next` too. Quantifying over a constant set keeps the names, and the `params` that `everystate conform` matches, but can double the check time.
 - A state with no step out breaks `NoDeadlock`, even when it is a valid end state. If an `INVARIANT` or `PROPERTY` already uses `NoDeadlock`, the rule name is `CHECK_DEADLOCK`. Add a no-op end-state action to `Next`, such as `Done == phase \in {"paid", "failed"} /\ UNCHANGED vars`, and label it in `step()`.
 
 ### Pick the TLA+ chart
