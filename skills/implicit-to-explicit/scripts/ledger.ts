@@ -10,6 +10,7 @@ import { PELE_OPTIONS, PELE_VERSION, withColors } from "./render.ts";
 import { applyAnswer, changesSince, classify, outline, outlineFastCheck } from "./agent.ts";
 import { merge, moduleName, scaffold } from "./scaffold.ts";
 import { mergeLedgers, partOf } from "./merge.ts";
+import { conformCmd } from "./conform.ts";
 import { next, nextText } from "./next.ts";
 import { part, partText, rowText, rows } from "./read.ts";
 import { generatedBase, validate, type Findings } from "./validate.ts";
@@ -30,7 +31,7 @@ export type Io = { out: (s: string) => void; err: (s: string) => void };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const TEMPLATE = path.join(HERE, "..", "assets", "viewer.html");
 
-function sh(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<{ status: number; output: string }> {
+export function sh(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<{ status: number; output: string }> {
   return new Promise((resolve) => {
     execFile(cmd, args, { cwd: opts.cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       const status = error ? (typeof (error as J).code === "number" ? (error as J).code : 1) : 0;
@@ -46,19 +47,20 @@ const SIBLING = path.join(HERE, "..", "..", "statechart");
 // without them or with a relative JAVA; try follows the same rule. In this setup JAVA is everystate-java, the
 // stand-in for Java, and `$JAVA --which FOLDER` names the binary it runs for a spec in FOLDER (the repository's pin,
 // else the fallback), or stops with exit 2 naming the file to fix. try asks that same program before every simulation
-// and runs the binary it names and no other. statechart runs $JAVA from a temporary folder, so JAVA must be absolute.
+// and runs the binary it names and no other (conform does the same). statechart runs $JAVA from a temporary folder,
+// so JAVA must be absolute.
 class EngineRefused extends Error {}
-function everystateCommand(folder: string): { file: string; via: string } {
+function everystateCommand(folder: string, op = "try"): { file: string; via: string } {
   const { JAVA, TLA2TOOLS } = process.env;
-  if (!JAVA || !TLA2TOOLS) throw new EngineRefused("try: JAVA and TLA2TOOLS must both be set (JAVA=" + JSON.stringify(JAVA ?? "") + ", TLA2TOOLS=" + JSON.stringify(TLA2TOOLS ?? "") + "): statechart runs $JAVA with TLA2TOOLS and refuses without them, so try refuses too");
-  if (!path.isAbsolute(JAVA)) throw new EngineRefused("try: JAVA must be an absolute path, got " + JSON.stringify(JAVA) + ": statechart runs it from another folder, where it can name another program");
+  if (!JAVA || !TLA2TOOLS) throw new EngineRefused(op + ": JAVA and TLA2TOOLS must both be set (JAVA=" + JSON.stringify(JAVA ?? "") + ", TLA2TOOLS=" + JSON.stringify(TLA2TOOLS ?? "") + "): statechart runs $JAVA with TLA2TOOLS and refuses without them, so " + op + " refuses too");
+  if (!path.isAbsolute(JAVA)) throw new EngineRefused(op + ": JAVA must be an absolute path, got " + JSON.stringify(JAVA) + ": statechart runs it from another folder, where it can name another program");
   const w = spawnSync(JAVA, ["--which", folder], { encoding: "utf8" });
-  if (w.error) throw new EngineRefused("try: cannot run JAVA=" + JAVA + ", which picks the everystate that statechart runs: " + w.error.message);
-  if (w.status !== 0) throw new EngineRefused("try: " + JAVA + " --which " + folder + " exited " + (w.status ?? w.signal) + ":\n" + (w.stderr + w.stdout).trim());
+  if (w.error) throw new EngineRefused(op + ": cannot run JAVA=" + JAVA + ", which picks the everystate that statechart runs: " + w.error.message);
+  if (w.status !== 0) throw new EngineRefused(op + ": " + JAVA + " --which " + folder + " exited " + (w.status ?? w.signal) + ":\n" + (w.stderr + w.stdout).trim());
   const file = w.stdout.trim();
   const v = spawnSync(file, ["--version"], { encoding: "utf8" });
   const version = /^everystate \S+/.exec(v.stdout ?? "")?.[0];
-  if (v.status !== 0 || !version) throw new EngineRefused("try: " + file + " --version gave no everystate version (exit " + (v.status ?? v.signal) + "): " + ((v.stderr ?? "") + (v.stdout ?? "")).trim());
+  if (v.status !== 0 || !version) throw new EngineRefused(op + ": " + file + " --version gave no everystate version (exit " + (v.status ?? v.signal) + "): " + ((v.stderr ?? "") + (v.stdout ?? "")).trim());
   return { file, via: version + " at " + file + " (picked by " + JAVA + ")" };
 }
 
@@ -500,6 +502,26 @@ function tlaValue(s: string): unknown {
   return s;
 }
 
+// The model's view (state and step in plain words), or {} with a note that says why the output shows raw values.
+export async function loadView(file: string, rel: string, op: string, io: Io): Promise<J> {
+  try {
+    return await import(pathToFileURL(file).href);
+  } catch (e) {
+    io.out(op + ": cannot load the view " + rel + " (" + (e as Error).message.split("\n")[0] + "); the paths below show raw values\n");
+    return {};
+  }
+}
+
+// The JSON result line of an everystate run (-json), or null when it printed none.
+export function jsonResult(output: string): J | null {
+  const line = output.split("\n").find((x) => x.startsWith("{"));
+  try {
+    return line === undefined ? null : JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
 // Random runs through the checker's simulation mode. Nothing is written: a simulation is not a verdict.
 async function tryCmd(l: Loaded, tools: Tools, io: Io, only: string | null, runs: number, seed: number): Promise<number> {
   if (!guard(l, io, "try")) return 1;
@@ -508,13 +530,7 @@ async function tryCmd(l: Loaded, tools: Tools, io: Io, only: string | null, runs
   let via = "";
   for (const m of l.ledger.machines) {
     if (!m.model || (only !== null && m.id !== only)) continue;
-    let view: J = {};
-    try {
-      view = await import(pathToFileURL(abs(l, m.model.view)).href);
-    } catch (e) {
-      io.out("try: cannot load the view " + m.model.view + " (" + ((e as Error).message.split("\n")[0]) + "); the paths below show raw values\n");
-      view = {};
-    }
+    const view = await loadView(abs(l, m.model.view), m.model.view, "try", io);
     const label = (vars: J) => {
       try {
         const v = Object.fromEntries(Object.entries(vars).map(([k, x]) => [k, tlaValue(String(x))]));
@@ -535,11 +551,8 @@ async function tryCmd(l: Loaded, tools: Tools, io: Io, only: string | null, runs
         via = r.via;
         io.out("try: checker " + via + "\n");
       }
-      const line = r.output.split("\n").find((x) => x.startsWith("{"));
-      let res: J;
-      try {
-        res = JSON.parse(line ?? "");
-      } catch {
+      const res = jsonResult(r.output);
+      if (res === null) {
         io.err("try: " + where + ": the checker gave no result (exit " + r.status + "):\n" + r.output + "\n");
         status = 1;
         continue;
@@ -697,7 +710,7 @@ function initCmd(file: string, rest: string[], io: Io): number {
   return 0;
 }
 
-export const COMMANDS = ["check", "pictures", "runs", "report", "page", "all", "changed", "outline", "answer", "scaffold", "try", "next", "show", "list", "areas", "note", "init", "merge"];
+export const COMMANDS = ["check", "pictures", "runs", "report", "page", "all", "changed", "outline", "answer", "scaffold", "try", "next", "show", "list", "areas", "note", "init", "merge", "conform"];
 
 export async function main(argv: string[], tools: Tools, io: Io): Promise<number> {
   const [cmd, file, ...rest] = argv;
@@ -706,12 +719,13 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
   const only = mi >= 0 ? rest[mi + 1] : null;
   const known = COMMANDS;
   if (!known.includes(cmd) || !file) {
-    io.err("Usage: ledger <" + known.join("|") + "> FILE [--json] [--done] [--machine ID] [--lines]\n       ledger outline FILE MACHINE/LEAD\n       ledger answer FILE QUESTION (--option ID | --text TEXT | --keep)\n       ledger init FILE --scope TEXT [--project NAME] [--date YYYY-MM-DD]\n       ledger init PART --from FILE --machine ID [--machine ID]...\n       ledger merge FILE PART...\n");
-    return 1;
+    // conform keeps exit 1 for a transition that is not a step of the model
+    io.err("Usage: ledger <" + known.join("|") + "> FILE [--json] [--done] [--machine ID] [--lines]\n       ledger outline FILE MACHINE/LEAD\n       ledger answer FILE QUESTION (--option ID | --text TEXT | --keep)\n       ledger init FILE --scope TEXT [--project NAME] [--date YYYY-MM-DD]\n       ledger init PART --from FILE --machine ID [--machine ID]...\n       ledger merge FILE PART...\n       ledger conform FILE --machine ID --xstate MODULE[#EXPORT]\n");
+    return cmd === "conform" ? 2 : 1;
   }
   if (mi >= 0 && (only === undefined || only === null || only.startsWith("--"))) {
     io.err("ledger: --machine needs an id\n");
-    return 1;
+    return cmd === "conform" ? 2 : 1;
   }
   if (cmd === "init") return rest.includes("--from") ? initFromCmd(file, rest, tools, io) : initCmd(file, rest, io);
   if (cmd === "merge") return mergeCmd(file, rest, tools, io);
@@ -724,7 +738,8 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
     l = load(file, tools);
   } catch (e) {
     io.err("ledger " + cmd + " " + file + ": " + (e as Error).message + "\n");
-    return 1;
+    // conform keeps exit 1 for a transition that is not a step of the model
+    return cmd === "conform" ? 2 : 1;
   }
   if (cmd === "check") {
     printFindings(l.findings, io, flags.has("--json"));
@@ -749,6 +764,17 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
     } catch (e) {
       return io.err((e as Error).message + "\n"), e instanceof EngineRefused ? 2 : 1;
     }
+  }
+  if (cmd === "conform") {
+    // exit 2 for every reason the check cannot run, so that exit 1 means only: a transition is not a step of the model
+    const xi = rest.indexOf("--xstate");
+    const module = xi >= 0 ? rest[xi + 1] : undefined;
+    if (only === null || module === undefined || module.startsWith("--")) return io.err("conform: write ledger conform FILE --machine ID --xstate MODULE[#EXPORT]\n"), 2;
+    if (l.findings.errors.length) {
+      printFindings({ errors: l.findings.errors, open: [] }, io, false);
+      return io.err("conform: the ledger has " + l.findings.errors.length + " errors; run check\n"), 2;
+    }
+    return conformCmd({ ledger: l.ledger, root: l.root, machine: only, module, engine: (folder) => everystateCommand(folder, "conform") }, io);
   }
   if (cmd === "scaffold") return scaffoldCmd(l, io, rest[0]);
   if (cmd === "outline") return outlineCmd(l, io, rest.find((x) => !x.startsWith("--")), flags.has("--fast-check"));

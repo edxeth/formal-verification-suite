@@ -91,11 +91,11 @@ Write each answer with `answer`. Answers come only from the owner: with nobody t
 `all` writes the report `state-machines.md` and the page `state-machines/index.html` beside the ledger, with a picture of each machine that has a table, and the paths and charts the checker produced, all drawn by the tool from the ledger. Their reader reads no code:
 
 - **Plain words.** Every name, meaning, loss, harm, lead text and question uses the product's nouns and the words its screens show, and no name from the code or the model. `check` catches code tokens, not jargon.
-- **Every chart needs a view.** `runs` gives `/statechart` the model's view as `--view`; its `state` and `step` turn model values into plain words. When the hand part adds a variable or an action, extend them. Run `/statechart` by hand only to debug, and then with `--view` set to the model's view.
+- **Every chart needs a view.** `runs` gives `/statechart` the model's view as `--view`; its `state` and `step` turn model values into plain words. When the hand part adds a variable or an action, extend them. Run [statechart](../statechart/SKILL.md) by hand only to debug, and then with `--view` set to the model's view.
 
 ## Afterwards (when the owner asks for it, after the report)
 
-- **Make each machine explicit**, in rank order, by [`references/make-explicit.md`](references/make-explicit.md). It changes only cells that have an answer.
+- **Make each machine explicit**, in rank order, by [`references/make-explicit.md`](references/make-explicit.md). It changes only cells that have an answer. An XState machine passes `"$L" conform FILE --machine ID --xstate MODULE#EXPORT`, which checks each of its transitions against the model; `make-explicit.md` says how.
 - **`changed FILE` is the gate for later edits**: after you edit code, it names each machine whose cited code changed since the ledger's `commit`. Trace those again and run their checks before you move the ledger's `commit`. `runs` is the check for modelled machines; a `verify skill` machine is checked by its own recorded command. This skill writes no verify skill for a machine.
 - **`note FILE`** prints one line for the project's `AGENTS.md`. Add it only when the owner says yes.
 - **Keep the project's formatter off the generated files** (the ledger, `state-machines.md`, `state-machines/`): the tool writes them byte for byte. An ignore list is a check of the project, so ask the owner before you change one.

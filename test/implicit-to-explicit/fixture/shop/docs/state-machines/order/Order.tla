@@ -42,16 +42,17 @@ NeverReachesCancelled == state # "cancelled"
 \* END ledger scaffold
 
 \* The hand part: what the table cannot hold. The refunds a customer got; a cancel of a paid order refunds,
-\* and a payment that arrives on a cancelled order refunds again (lead L1), at most twice in this model.
+\* and a payment that arrives on a cancelled order refunds again (lead L1). The configs bound the refunds at two (RefundsBound).
 VARIABLE refunds
 vars == <<state, refunds>>
 Init == TableInit /\ refunds = 0
-Pay == Ev_pay /\ (state = "cancelled" => refunds < 2) /\ refunds' = (IF state = "cancelled" THEN refunds + 1 ELSE refunds)
+Pay == Ev_pay /\ refunds' = (IF state = "cancelled" THEN refunds + 1 ELSE refunds)
 Cancel == Ev_cancel /\ refunds' = (IF state = "paid" THEN refunds + 1 ELSE refunds)
 Ship == Ev_ship /\ UNCHANGED refunds
 Stay == Done /\ UNCHANGED refunds
 Next == Pay \/ Cancel \/ Ship \/ Stay
 Spec == Init /\ [][Next]_vars
-TypeOK == TableTypeOK /\ refunds \in 0..2
+TypeOK == TableTypeOK /\ refunds \in Nat
+RefundsBound == refunds <= 2
 RefundedOnce == refunds <= 1
 ====
