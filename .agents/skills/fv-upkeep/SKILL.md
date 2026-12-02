@@ -21,7 +21,7 @@ Compare upstream with `lastUpstreamChange` and read the change. Update through t
 
 ## statechart
 
-Compare upstream with `baseCommit` and merge the upstream change three ways into `skills/statechart/`. Hold on a conflict, or when upstream changes how TLA+ mode finds or runs Java or TLC (`findTlc` in `scripts/run.ts`): the stand-in may need work first. Done when `findTlc` still refuses without `TLA2TOOLS` and `JAVA` (`node --test test/statechart-fork.test.mjs`), `statechart-everystate-check` ends `ok`, `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS` (lean-check runs statechart's Lean mode).
+Compare upstream with `baseCommit` and merge the upstream change three ways into `skills/statechart/`. Hold on a conflict, or when upstream changes how TLA+ mode finds or runs Java or TLC (`findTlc` in `scripts/run.ts`): the stand-in may need work first. Done when `statechart-everystate-check` ends `ok`, `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS` (lean-check runs statechart's Lean mode).
 
 ## create-formal-verification-skill
 
@@ -29,11 +29,11 @@ Compare upstream with `baseCommit` and merge the upstream change three ways into
 
 ## lean-check
 
-Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/lean-check/` and `test/lean-check/`. Hold on a conflict, on an upstream change to the frontmatter or to how the tool finds statechart, or when upstream moves to another Lean version (installing it is the owner's decision). Done when the fork still has its description and its section "When to use it", `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS`.
+Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/lean-check/` and `test/lean-check/`. Hold on a conflict, on an upstream change to the frontmatter, or when upstream moves to another Lean version (installing it is the owner's decision). Done when the fork still has its description and its section "When to use it", `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS`.
 
 ## implicit-to-explicit
 
-Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/implicit-to-explicit/` and `test/implicit-to-explicit/` (with the paths one folder deeper) and its dev dependencies into `package.json`. Hold on a conflict, on an upstream change to how `try` picks its checker or how the tool finds statechart, when upstream drops `disable-model-invocation: true`, or when its tests start to need a statechart other than poteto's. Done when the fork's `try` still asks `"$JAVA" --which` before each config and refuses without `JAVA` and `TLA2TOOLS`, and finds statechart beside the installed folder, and `bun run test` passes.
+Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/implicit-to-explicit/` and `test/implicit-to-explicit/` (with the paths one folder deeper) and its dev dependencies into `package.json`. Hold on a conflict, on an upstream change to how `try` picks its checker, when upstream drops `disable-model-invocation: true`, or when its tests start to need a statechart other than poteto's. Done when `bun run test` passes.
 
 ## Close
 

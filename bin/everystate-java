@@ -131,15 +131,19 @@ function engineFor(folder) {
 
 if (args[0] === "--which") {
   if (args.length !== 2) fail("usage: everystate-java --which FOLDER");
+  if (args[1] === "") fail("--which: FOLDER is empty");
   let folder;
   try {
     folder = fs.realpathSync(path.resolve(args[1]));
   } catch (error) {
     fail(`--which: cannot read the folder ${args[1]}: ${error.message}`);
   }
+  if (!fs.statSync(folder).isDirectory()) fail(`--which: ${args[1]} is not a folder`);
   const binary = engineFor(folder);
+  // A directory passes the execute check, so the binary (after symlinks) must also be a regular file.
   try {
     fs.accessSync(binary, fs.constants.X_OK);
+    if (!fs.statSync(binary).isFile()) throw new Error("not a file");
   } catch {
     fail(`no runnable everystate at ${binary}`);
   }

@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseStatechart } from "../../../skills/implicit-to-explicit/scripts/build.ts";
 
-const STATECHART = path.join(process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart"), "scripts", "statechart");
+const STATECHART = path.join(process.env.STATECHART_SKILL ?? path.resolve(import.meta.dirname, "..", "..", "..", "skills", "statechart"), "scripts", "statechart");
 
 function run(spec: string, cfg: string): { report: string; tlc: string; chart: boolean } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-parse-"));

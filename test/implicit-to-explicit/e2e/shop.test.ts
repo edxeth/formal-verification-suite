@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
-const STATECHART = process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart");
+const STATECHART = process.env.STATECHART_SKILL ?? path.join(REPO, "skills", "statechart");
 type J = Record<string, any>;
 
 // A user's layout: skills/implicit-to-explicit beside skills/statechart, and the shop as its own repository.

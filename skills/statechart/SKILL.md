@@ -20,7 +20,7 @@ Work in a scratch folder outside the repo, write a TLA+ spec and its config, and
 <skill dir>/scripts/statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
 ```
 
-TLA+ mode runs `$JAVA` with `TLA2TOOLS` as the TLC jar. Both must be set, `JAVA` as an absolute path, or the command exits 2; it never installs Java. In this setup both point at `everystate-java`, which runs everystate. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
+TLA+ mode runs `$JAVA` with `TLA2TOOLS` as the TLC jar. Both must be set, `JAVA` as an absolute path, or the command exits 2; it never installs Java. In this setup `JAVA` is `everystate-java`, which runs everystate and ignores the jar that `TLA2TOOLS` names. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
 
 ### Lean 4 proofs
 
