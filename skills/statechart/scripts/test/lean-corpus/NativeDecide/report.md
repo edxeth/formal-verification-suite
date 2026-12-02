@@ -2,7 +2,7 @@
 
 Audit findings: 1 unproven path.
 
-File: `NativeDecide.lean` · Module: `NativeDecide` · Lean: `v4.34.1`
+File: `NativeDecide.lean` · Module: `NativeDecide` · Lean: `v4.36.0`
 Lemmas: 2 drawn of 2 · Proof blocks: 1 drawn of 1.
 
 ## Doubt paths

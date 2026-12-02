@@ -2,7 +2,7 @@
 
 Clean. Closed proof resting on standard axioms at most (Quot.sound, propext).
 
-File: `InlineSubproof.lean` · Module: `InlineSubproof` · Lean: `v4.34.1`
+File: `InlineSubproof.lean` · Module: `InlineSubproof` · Lean: `v4.36.0`
 Lemmas: 1 drawn of 1 · Proof blocks: 1 drawn of 1.
 
 ## Axioms

@@ -29,7 +29,11 @@ Compare upstream with `baseCommit` and merge the upstream change three ways into
 
 ## lean-check
 
-Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/lean-check/` and `test/lean-check/`. Hold on a conflict, on an upstream change to the frontmatter, or when upstream moves to another Lean version (installing it is the owner's decision). Done when the fork still has its description and its section "When to use it", `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS`.
+Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `baseCommit`, and merge the change three ways into `skills/lean-check/` and `test/lean-check/`. Hold on a conflict, on an upstream change to the frontmatter, or when upstream moves to another Lean version (see "Lean"). Done when the fork still has its description and its section "When to use it", `bun run test` passes and `bash test/lean-check/e2e.sh` ends `PASS`.
+
+## Lean
+
+lean-check and statechart's Lean mode run the Lean versions they list (`SUPPORTED_LEAN` in `skills/lean-check/scripts/core.ts`; `SUPPORTED_LEANS` in `skills/statechart/scripts/lean/ir.ts`, with each release's asset checksums, GitHub's sha256 digests, in `toolchain.ts`); a project picks one in its `lean-toolchain`, and elan runs it. Every run, compare the latest stable Lean release with that list and report a newer one. Adding it, and installing it (`elan toolchain install leanprover/lean4:vX.Y.Z`, never a change of elan's default), is the owner's decision: hold. An addition keeps the previous version in the list until every project that runs lean-check (`~/projects/*/lean-check/lean/lean-toolchain`) has moved, moves the example, the fixtures and statechart's Lean corpus to the new version, and is done when `bun run test` passes, `bash test/lean-check/e2e.sh` ends `PASS` and statechart's `test/lean-live.test.ts` passes with `LEAN_SYSROOT` set to the new toolchain. A project that moves runs `lean-check check` on the new version; an approved claim whose statement Lean prints differently shows "changed after approval", and only the owner approves it again.
 
 ## implicit-to-explicit
 

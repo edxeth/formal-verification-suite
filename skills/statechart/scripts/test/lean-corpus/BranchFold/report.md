@@ -2,7 +2,7 @@
 
 Clean. Closed proof resting on standard axioms at most (propext).
 
-File: `BranchFold.lean` · Module: `BranchFold` · Lean: `v4.34.1`
+File: `BranchFold.lean` · Module: `BranchFold` · Lean: `v4.36.0`
 Lemmas: 1 drawn of 1 · Proof blocks: 2 drawn of 2.
 
 ## Axioms

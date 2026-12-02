@@ -25,7 +25,7 @@ for (const name of fs.readdirSync(corpus).sort()) {
   const dir = path.join(corpus, name);
   if (!fs.statSync(dir).isDirectory()) continue;
 
-  test(`live Lean v4.34.1 corpus parity: ${name}`, { skip: skipLive }, () => {
+  test(`live Lean v4.36.0 corpus parity: ${name}`, { skip: skipLive }, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `statechart-live-${name}-`));
     try {
       const leanFile = path.join(tmp, `${name}.lean`);
@@ -213,13 +213,13 @@ test(
         path.join(baseDir, "lakefile.lean"),
         "import Lake\nopen Lake DSL\npackage basePkg where\n@[default_target]\nlean_lib BaseLib\n",
       );
-      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), "leanprover/lean4:v4.34.1\n");
+      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), "leanprover/lean4:v4.36.0\n");
       fs.writeFileSync(path.join(baseDir, "BaseLib.lean"), "theorem baseBad : 1 = 2 := by sorry\n");
       fs.writeFileSync(
         path.join(extDir, "lakefile.lean"),
         'import Lake\nopen Lake DSL\npackage extPkg where\nrequire basePkg from "../base-pkg"\n@[default_target]\nlean_lib ExtLib\n',
       );
-      fs.writeFileSync(path.join(extDir, "lean-toolchain"), "leanprover/lean4:v4.34.1\n");
+      fs.writeFileSync(path.join(extDir, "lean-toolchain"), "leanprover/lean4:v4.36.0\n");
       const extFile = path.join(extDir, "ExtLib.lean");
       fs.writeFileSync(extFile, "import BaseLib\ntheorem ext : 1 = 2 := by exact baseBad\n");
 

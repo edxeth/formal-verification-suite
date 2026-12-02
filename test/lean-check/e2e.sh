@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # End to end on the example project that ships with the skill (local/skills/lean-check/references/example: one
 # TypeScript discount function, its Lean model, runners, generator, wrong versions and two claims), with the real
-# Lean v4.34.1 and the shipped statechart. check exits 0 once the approvals are in; then each break below must give
+# Lean v4.36.0 and the shipped statechart. check exits 0 once the approvals are in; then each break below must give
 # exit 1 with its named finding. The breaks include every attack of the independent review that once passed the gate.
 # The example is built once; each case runs on its own copy of the built project. Prints PASS.
-# Needs lean and lake v4.34.1 on PATH, and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
+# Needs elan's lean and lake on PATH with v4.36.0 and v4.34.1 installed (the option-output cases pin each), and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -201,17 +201,23 @@ drain
 
 # Fork regression (brutalist trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
 # runner JSON check. Before the fix, Inspect named the structure itself as a hand-written JSON instance.
-if [ -z "${CASES:-}" ] || [[ " $CASES " == *" option-output "* ]]; then
-  cp -R "$repo/test/lean-check/fixtures/option-output" "$work/option-output"
+# Version selection: the same fixture also runs pinned to v4.34.1, the older supported Lean, which elan picks from the
+# fixture's lean-toolchain; statechart's audit then runs on v4.34.1 too.
+for pin in 4.36.0 4.34.1; do
+  name=option-output; [ "$pin" = 4.36.0 ] || name=option-output-$pin
+  if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then continue; fi
+  cp -R "$repo/test/lean-check/fixtures/option-output" "$work/$name"
   (
-    cd "$work/option-output"
+    cd "$work/$name"
+    echo "leanprover/lean4:v$pin" > lean-check/lean/lean-toolchain
     "$tool" pin half >/dev/null && "$tool" runner half >/dev/null
     (cd lean-check/lean && lake build >/dev/null)
     "$tool" approve half half_not_negative --by Owner >/dev/null
-    out=$("$tool" check 2>&1) || { printf '%s\n' "$out" >&2; echo "FAIL option-output: check on a model with an Option output" >&2; exit 1; }
+    out=$("$tool" check 2>&1) || { printf '%s\n' "$out" >&2; echo "FAIL $name: check on a model with an Option output" >&2; exit 1; }
     grep -q "check: everything holds" <<<"$out"
+    grep -q "Lean: \`v$pin\`" lean-check/audit/half/half_not_negative/report.md || { echo "FAIL $name: the audit did not run on v$pin" >&2; exit 1; }
   ) || failed=1
-  [ "$failed" -eq 0 ] && echo "ok option-output (exit 0)"
-fi
+  [ "$failed" -eq 0 ] && echo "ok $name (exit 0)"
+done
 [ "$failed" -eq 0 ] || { echo FAIL >&2; exit 1; }
 echo PASS

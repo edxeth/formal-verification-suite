@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import fc from "fast-check";
 import {
   approvalOf, checkManifest, checkSource, checkSources, compareOutputs, duplicateShortNames, exitCode, generateRunner, hashLines, isLeanName, isLeanVersion, jsonEqual, leanExe,
-  moduleOfPath, type Outcome, outputLines, pathOfModule, sha256, statementHash,
+  moduleOfPath, type Outcome, outputLines, pathOfModule, sha256, statementHash, SUPPORTED_LEAN, supportedToolchain,
 } from "../../skills/lean-check/scripts/core.ts";
 
 const repo = resolve(import.meta.dir, "../..");
@@ -98,10 +98,19 @@ describe("outputLines", () => {
 });
 
 describe("isLeanVersion and leanExe", () => {
-  test("accepts exactly 4.34.1", () => {
-    expect(isLeanVersion("Lean (version 4.34.1, arm64-apple-darwin, commit abc)")).toBe(true);
-    expect(isLeanVersion("Lake version 5.0.0-src (Lean version 4.34.1)")).toBe(true);
-    for (const v of ["4.34.10", "4.34.11", "4.34.1-rc1", "4.34.1.2", "4.34.0", "14.34.1"]) expect(isLeanVersion(`Lean (version ${v}, x)`), v).toBe(false);
+  test("accepts exactly the version asked for", () => {
+    expect(isLeanVersion("Lean (version 4.34.1, arm64-apple-darwin, commit abc)", "4.34.1")).toBe(true);
+    expect(isLeanVersion("Lake version 5.0.0-src (Lean version 4.34.1)", "4.34.1")).toBe(true);
+    expect(isLeanVersion("Lake version 5.0.0-src+611c117 (Lean version 4.36.0)", "4.36.0")).toBe(true);
+    for (const v of ["4.34.10", "4.34.11", "4.34.1-rc1", "4.34.1.2", "4.34.0", "14.34.1", "4.36.0", "4x34x1"]) expect(isLeanVersion(`Lean (version ${v}, x)`, "4.34.1"), v).toBe(false);
+    expect(isLeanVersion("Lean (version 4.34.1, x)", "4.36.0")).toBe(false);
+  });
+  // Version selection: the project's lean-toolchain names the version, when lean-check supports it.
+  test("reads a supported version from a lean-toolchain file and refuses any other", () => {
+    for (const v of SUPPORTED_LEAN)
+      for (const text of [`leanprover/lean4:v${v}\n`, `v${v}`, `\n  ${v}\r\n`]) expect(supportedToolchain(text, "t"), text).toBe(v);
+    for (const text of ["leanprover/lean4:v4.35.0\n", "leanprover/lean4:stable", "leanprover/lean4:v4.36.0-rc1", "leanprover/lean4:nightly-2026-11-01", "4.36", "4.36.00", "", "other/lean4:v4.36.0"])
+      expect(() => supportedToolchain(text, "lean-check/lean/lean-toolchain"), text).toThrow(/lean-check\/lean\/lean-toolchain names .*v4\.36\.0/);
   });
   test("reads the root and exe name of the named [[lean_exe]]", () => {
     const toml = 'name = "x"\n[[lean_lib]]\nname = "L"\n[[lean_exe]]\nname = "a"\nroot = "A.Main"\n[[lean_exe]]\nname = "b"\nroot = "B.Main"\nexeName = "bee"\n';
@@ -378,12 +387,15 @@ if grep -q sorry "$1"; then printf '# %s\\n\\nUnproven gap (sorry).\\n' "$2" > "
 printf '# %s\\n\\nClean.\\n' "$2" > "$out/report.md"
 `, 0o755);
   const bin = join(base, "bin");
-  // ./lean-version, when present, stands for another build of Lean 4.34.1 (another toolchain).
-  write(join(bin, "lean"), `#!/bin/sh\ncat "$(dirname "$0")/lean-version" 2>/dev/null || echo 'Lean (version 4.34.1, stand-in)'\n`, 0o755);
+  // Like elan, the stand-ins are the version that lean-toolchain in the working folder names, and the default 4.30.0
+  // (no version lean-check runs) elsewhere. ./lean-version, when present, stands for another build (another toolchain).
+  const tcVersion = "v=$(sed -n 's/^leanprover\\/lean4:v//p' lean-toolchain 2>/dev/null); v=${v:-4.30.0}";
+  write(join(bin, "lean"), `#!/bin/sh\n${tcVersion}\ncat "$(dirname "$0")/lean-version" 2>/dev/null || echo "Lean (version $v, stand-in)"\n`, 0o755);
   write(join(bin, "lake"), [
     "#!/bin/sh",
+    tcVersion,
     "case \"$1\" in",
-    "  --version) echo 'Lake version 5.0.0 (Lean version 4.34.1)' ;;",
+    "  --version) echo \"Lake version 5.0.0 (Lean version $v)\" ;;",
     // A build writes the spec module's Lake trace, whose depHash stands for the spec and its imports (here: N/S.lean).
     "  build) if [ -f BUILD_FAIL ]; then echo 'error: Spec.lean:3:2: type mismatch'; exit 1; fi",
     "         mkdir -p .lake/build/lib/lean/N; printf '{\"depHash\": \"%s\"}' \"$(cksum < N/S.lean | cut -d' ' -f1)\" > .lake/build/lib/lean/N/S.trace ;;",
@@ -401,6 +413,7 @@ printf '# %s\\n\\nClean.\\n' "$2" > "$out/report.md"
   // Runner: node runner.mjs FACTOR reads {x} lines and prints {y: x*FACTOR}.
   w("runner.mjs", "import { readFileSync } from 'node:fs';\nconst k = Number(process.argv[2]);\nfor (const l of readFileSync(0, 'utf8').split('\\n')) if (l) console.log(JSON.stringify({ y: JSON.parse(l).x * k }));\n");
   w("lean-check/lean/lakefile.toml", 'name = "x"\n\n[[lean_exe]]\nname = "f-model"\nroot = "N.Main"\n');
+  w("lean-check/lean/lean-toolchain", "leanprover/lean4:v4.36.0\n");
   // What lake exe runs: the model doubles, like the real code; the Lean wrong version triple triples.
   w("lean-check/lean/factor-triple", "3");
   w("lean-check/lean/N/S.lean", "/-- f doubles. -/\ntheorem f_doubles (x : Int) (h : 0 ≤ x) : f x = x + x := by omega\n");
@@ -563,7 +576,7 @@ describe("check (end to end with stand-ins)", () => {
 
     const changes: [string, (p: Project) => void][] = [
       ["the spec changed", (p) => p.write("lean-check/lean/N/S.lean", "/-- f doubles. -/\ntheorem f_doubles (x : Int) (h : 0 ≤ x) : f x = x + x := by simp; omega\n")],
-      ["the toolchain changed", (p) => writeFileSync(join(p.base, "bin/lean-version"), "Lean (version 4.34.1, other build)\n")],
+      ["the toolchain changed", (p) => writeFileSync(join(p.base, "bin/lean-version"), "Lean (version 4.36.0, other build)\n")],
       ["statechart's scripts changed", (p) => writeFileSync(join(p.base, "skills/statechart/scripts/statechart"), `${readFileSync(join(p.base, "skills/statechart/scripts/statechart"), "utf8")}# changed\n`)],
       ["lean-check's audit code changed", (p) => writeFileSync(join(p.base, "skills/lean-check/scripts/lean-check.ts"), `${readFileSync(join(p.base, "skills/lean-check/scripts/lean-check.ts"), "utf8")}// changed\n`)],
     ];
@@ -646,6 +659,26 @@ describe("check (end to end with stand-ins)", () => {
     expect(q.run("pin", "f").code).toBe(0);
     // SKILL.md step 1's done condition: drift names the target unchanged with only rule and source written.
     expect(q.run("drift")).toMatchObject({ code: 0, out: expect.stringContaining("source lines src/f.ts:2-2 unchanged") });
+  });
+
+  // Version selection: lean and lake are asked in lean-check/lean, where elan reads the project's lean-toolchain.
+  test("runs with the supported version the project's lean-toolchain names, asked in lean-check/lean", SPAWNS, () => {
+    const p = ready();
+    for (const v of SUPPORTED_LEAN) {
+      p.write("lean-check/lean/lean-toolchain", `leanprover/lean4:v${v}\n`);
+      expect(p.run("statements", "f"), v).toMatchObject({ code: 0, out: expect.stringContaining("f_doubles") });
+    }
+  });
+
+  test("an unsupported or missing lean-toolchain, or a Lean that is not the one it names, is exit 2", SPAWNS, () => {
+    const p = ready();
+    p.write("lean-check/lean/lean-toolchain", "leanprover/lean4:v4.35.0\n");
+    expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining('lean-check/lean/lean-toolchain names "leanprover/lean4:v4.35.0"') });
+    rmSync(join(p.dir, "lean-check/lean/lean-toolchain"));
+    expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("lean-check/lean/lean-toolchain is missing") });
+    p.write("lean-check/lean/lean-toolchain", "leanprover/lean4:v4.36.0\n");
+    writeFileSync(join(p.base, "bin/lean-version"), "Lean (version 4.34.1, not elan)\n");
+    expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("names v4.36.0") });
   });
 
   test("two claims with the same short name are refused with exit 2 (approvals are keyed by short name)", SPAWNS, () => {

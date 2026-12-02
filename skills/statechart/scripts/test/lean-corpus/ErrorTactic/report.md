@@ -2,7 +2,7 @@
 
 Audit findings: 2 unproven paths, failing steps.
 
-File: `ErrorTactic.lean` · Module: `ErrorTactic` · Lean: `v4.34.1`
+File: `ErrorTactic.lean` · Module: `ErrorTactic` · Lean: `v4.36.0`
 Lemmas: 1 drawn of 1 · Proof blocks: 3 drawn of 3.
 
 ## Doubt paths

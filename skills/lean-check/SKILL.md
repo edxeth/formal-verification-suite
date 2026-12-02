@@ -17,7 +17,7 @@ Pick a function when a wrong result would be expensive, tests would likely miss 
 
 ## Before you start
 
-- Lean `v4.34.1` only: `lean --version` and `lake --version` on PATH must both name exactly 4.34.1. When either is missing or another version, stop and tell the owner: "lean-check needs Lean v4.34.1 on PATH (lean and lake)". Installing it is the owner's decision.
+- Lean `v4.36.0` or `v4.34.1`, installed with elan: `lean-check/lean/lean-toolchain` names the project's version (`leanprover/lean4:v4.36.0` for a new project), elan runs that version for every `lean` and `lake` started in `lean-check/lean`, and the tool runs them only there, so two projects can use two supported versions at once. `lean --version` and `lake --version` in `lean-check/lean` must both name exactly the version the file names; any other version, or a file that names none of the two, stops the tool with exit 2. When the toolchain is missing, stop and tell the owner: "lean-check needs Lean v4.36.0 (elan toolchain install leanprover/lean4:v4.36.0)". Installing it is the owner's decision. Moving a project to another supported version can change how Lean prints a statement: an approved claim then shows "changed after approval" and needs the owner's approval again.
 - The `statechart` skill must sit beside this one (`<skills>/statechart`): `audit` runs its Lean mode.
 
 ## Steps
