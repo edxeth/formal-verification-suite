@@ -95,7 +95,7 @@ A companion matches when its elaborated statement is the derived one exactly (bi
 `audit/<target>/verdicts.json`:
 
 ```json
-{ "format": "lean-check-audit", "version": 1, "theorems": { "discount_le_cap": { "verdict": "clean", "detail": "..." } } }
+{ "format": "lean-check-audit", "version": 1, "key": "<audit key>", "theorems": { "discount_le_cap": { "verdict": "clean", "detail": "..." } } }
 ```
 
-`verdict` is `clean` (statechart exit 0), `finding` (exit 1: `sorry`, a failing step, an open goal, native code or a custom axiom) or `error` (exit 2 or any other failure). `detail` is the verdict line of statechart's `report.md`, or its error output.
+`verdict` is `clean` (statechart exit 0), `finding` (exit 1: `sorry`, a failing step, an open goal, native code or a custom axiom) or `error` (exit 2 or any other failure). `detail` is the verdict line of statechart's `report.md`, or its error output. `key` is the SHA-256 of the spec path, the `depHash` in the spec module's Lake trace (Lake's hash of the module's source, all its imports, options and the Lean commit), `lean --version`, `lake --version`, `LEAN_SYSROOT`, and every file of statechart's `scripts/` (without `test/`) and of lean-check's `scripts/`; `audit` (and so `check`) reuses the stored verdicts without running statechart when the key is the same, the stored theorems are exactly the spec module's theorems, each verdict is `clean` or `finding` (a finding stays a finding) and each `report.md` is still there, and otherwise audits every theorem again.
