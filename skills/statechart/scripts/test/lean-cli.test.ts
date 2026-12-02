@@ -246,7 +246,21 @@ test("LEAN_SYSROOT rejects mismatched Lean versions before running Extract.lean"
       env: { LEAN_SYSROOT: path.join(tmp, "fake-sysroot") },
     });
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /is Lean v4\.32\.2, but statechart requires v4\.34\.1/);
+    assert.match(r.stderr, /is Lean v4\.32\.2, but statechart requires v4\.36\.0 or v4\.34\.1\./);
+    assert.equal(fs.existsSync(path.join(tmp, "out")), false);
+    // A pinned file runs exactly its pin, though the sysroot's version is another supported one.
+    fs.writeFileSync(
+      path.join(binDir, "lean"),
+      "#!/bin/sh\necho 'Lean (version 4.34.1, x86_64-unknown-linux-gnu, Release)'\n",
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(tmp, "lean-toolchain"), "leanprover/lean4:v4.36.0\n");
+    const pinned = runCli({
+      args: [leanFile, "t", "--out", path.join(tmp, "out")],
+      env: { LEAN_SYSROOT: path.join(tmp, "fake-sysroot") },
+    });
+    assert.equal(pinned.status, 2);
+    assert.match(pinned.stderr, /is Lean v4\.34\.1, but statechart requires v4\.36\.0\./);
     assert.equal(fs.existsSync(path.join(tmp, "out")), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

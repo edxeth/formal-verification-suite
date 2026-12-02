@@ -8,10 +8,9 @@ import { fileURLToPath } from "node:url";
 import {
   approvalOf, checkManifest, checkSource, checkSources, compareOutputs, type Command, type Difference, duplicateShortNames, exitCode, generateRunner,
   hashLines, isLeanVersion, leanExe, type Manifest, moduleOfPath, type Outcome, outputLines, pathOfModule, SetupError, sha256, shortName,
-  statementHash, type Target,
+  statementHash, SUPPORTED_LEAN, supportedToolchain, type Target,
 } from "./core.ts";
 
-const LEAN_VERSION = "4.34.1";
 const SHOWN_DIFFERENCES = 5;
 const root = process.cwd();
 const leanDir = join(root, "lean-check", "lean");
@@ -84,11 +83,19 @@ function run(cmd: Command, who: string, input = "", cwd = root): string {
 
 // ---- Lean
 
+/**
+ * The project's Lean: the supported version lean-check/lean/lean-toolchain names, and lean and lake started in
+ * lean-check/lean (where elan reads that file, as for every other lean and lake lean-check runs) must both be exactly it.
+ */
 function requireLean() {
+  const file = join(leanDir, "lean-toolchain");
+  if (!fs.existsSync(file)) throw new SetupError(`find Lean: lean-check/lean/lean-toolchain is missing; write leanprover/lean4:v${SUPPORTED_LEAN[0]} there`);
+  const version = supportedToolchain(readText("read lean-toolchain", file), "lean-check/lean/lean-toolchain");
   for (const tool of ["lean", "lake"]) {
-    const res = spawnSync(tool, ["--version"], { encoding: "utf8" });
-    if (res.error) throw new SetupError(`find Lean: ${tool} is not on PATH (lean-check needs Lean v${LEAN_VERSION})`);
-    if (!isLeanVersion(res.stdout)) throw new SetupError(`find Lean: ${tool} --version says ${JSON.stringify(res.stdout.trim())}, lean-check needs exactly v${LEAN_VERSION}`);
+    const res = spawnSync(tool, ["--version"], { cwd: leanDir, encoding: "utf8" });
+    if (res.error) throw new SetupError(`find Lean: ${tool} is not on PATH (lean-check/lean/lean-toolchain names Lean v${version}; elan runs it)`);
+    if (res.status !== 0 || !isLeanVersion(res.stdout, version))
+      throw new SetupError(`find Lean: ${tool} --version in lean-check/lean says ${JSON.stringify((res.stdout || res.stderr).trim())}, but lean-check/lean/lean-toolchain names v${version}`);
   }
 }
 
@@ -303,7 +310,7 @@ function auditKey(t: Target): string {
     throw new SetupError(`audit key: ${tracePath} is not JSON: ${(e as Error).message}`);
   }
   if (typeof depHash !== "string" || depHash === "") throw new SetupError(`audit key: ${tracePath} has no depHash`);
-  const version = (tool: string) => run([tool, "--version"], `audit key: ${tool} --version`).trim();
+  const version = (tool: string) => run([tool, "--version"], `audit key: ${tool} --version`, "", leanDir).trim();
   return sha256(JSON.stringify({
     format: "lean-check-audit-key", version: 1, spec: t.spec, depHash, lean: version("lean"), lake: version("lake"),
     leanSysroot: process.env.LEAN_SYSROOT ?? null, statechart: treeHash(dirname(statechart), ["test"]), leanCheck: treeHash(here, []),

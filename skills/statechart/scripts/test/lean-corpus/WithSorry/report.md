@@ -2,7 +2,7 @@
 
 Audit findings: 2 unproven paths.
 
-File: `WithSorry.lean` · Module: `WithSorry` · Lean: `v4.34.1`
+File: `WithSorry.lean` · Module: `WithSorry` · Lean: `v4.36.0`
 Lemmas: 2 drawn of 2 · Proof blocks: 3 drawn of 3.
 
 ## Doubt paths

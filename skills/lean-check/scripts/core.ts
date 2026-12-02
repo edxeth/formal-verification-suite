@@ -324,5 +324,25 @@ ${arms}
 `;
 }
 
-/** Lean's version line names exactly 4.34.1 (not 4.34.10, not 4.34.1-rc1). */
-export const isLeanVersion = (versionOutput: string) => /\bversion 4\.34\.1(?![0-9.\-])/.test(versionOutput);
+/**
+ * The Lean versions lean-check runs, newest first. A project names one in lean-check/lean/lean-toolchain; elan runs that
+ * one for every lean and lake started in that folder. Inspect.lean must compile and behave the same on each.
+ */
+export const SUPPORTED_LEAN = ["4.36.0", "4.34.1"] as const;
+
+/**
+ * The version a lean-toolchain file names, when it is one of SUPPORTED_LEAN: `leanprover/lean4:v4.36.0`, `v4.36.0` or
+ * `4.36.0` on its first line that is not empty. A channel (`stable`), a nightly, a release candidate or another
+ * version is a setup error naming the file's text.
+ */
+export function supportedToolchain(text: string, file: string): string {
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
+  const m = line.match(/^(?:leanprover\/lean4:)?v?(\d+\.\d+\.\d+)$/);
+  if (!m || !(SUPPORTED_LEAN as readonly string[]).includes(m[1]))
+    throw new SetupError(`find Lean: ${file} names ${JSON.stringify(line)}; lean-check runs Lean ${SUPPORTED_LEAN.map((v) => `v${v}`).join(" or ")} (write leanprover/lean4:v${SUPPORTED_LEAN[0]})`);
+  return m[1];
+}
+
+/** Lean's version line names exactly this version (for 4.34.1: not 4.34.10, not 4.34.1-rc1). */
+export const isLeanVersion = (versionOutput: string, version: string) =>
+  new RegExp(`\\bversion ${version.replaceAll(".", "\\.")}(?![0-9.\\-])`).test(versionOutput);

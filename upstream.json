@@ -11,7 +11,7 @@
     "upstreamRepo": "cursor/plugins",
     "upstreamPath": "harness/pstack/claude-code/skills/statechart",
     "baseCommit": "eb55343ae3a4756eb49fee9367d1e870992414b4",
-    "note": "baseCommit is the last upstream commit that changed upstreamPath and is merged into skills/statechart; the fork changes only findTlc in scripts/run.ts and the matching sentence of SKILL.md."
+    "note": "baseCommit is the last upstream commit that changed upstreamPath and is merged into skills/statechart; the fork changes findTlc in scripts/run.ts and the matching sentence of SKILL.md, and the Lean versions its Lean mode accepts (v4.36.0 and v4.34.1: SUPPORTED_LEANS in scripts/lean/ir.ts, toolchain.ts, resolveToolchain in scripts/lean/run.ts, the Lean corpus and its tests, and the sentences of SKILL.md that name the version)."
   },
   "maintain-formal-verification-skill": {
     "managedBy": "skills CLI (global)",

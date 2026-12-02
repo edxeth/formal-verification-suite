@@ -1,4 +1,4 @@
-import { SUPPORTED_LEAN } from "./ir.ts";
+import { SUPPORTED_LEANS } from "./ir.ts";
 
 export type PlatformKey = "darwin_aarch64" | "darwin_x86_64" | "linux_x86_64" | "linux_aarch64";
 
@@ -7,9 +7,31 @@ export type LeanRelease = {
   assets: Record<PlatformKey, { filename: string; sha256: string }>;
 };
 
+// The checksums are the sha256 digests GitHub lists for the release assets.
 export const SUPPORTED_RELEASES: Readonly<Record<string, LeanRelease>> = {
-  [SUPPORTED_LEAN]: {
-    version: SUPPORTED_LEAN,
+  "v4.36.0": {
+    version: "v4.36.0",
+    assets: {
+      darwin_aarch64: {
+        filename: "lean-4.36.0-darwin_aarch64.zip",
+        sha256: "35ea8a8eba3d014feb16414610454322f6aad7679f8f0d9f09fb63754bb16e39",
+      },
+      darwin_x86_64: {
+        filename: "lean-4.36.0-darwin.zip",
+        sha256: "39d519550cc574ff8814f5a7d3da9bcc8fd8e27c37ac79ef75a23b66b18fa5e2",
+      },
+      linux_x86_64: {
+        filename: "lean-4.36.0-linux.zip",
+        sha256: "92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a",
+      },
+      linux_aarch64: {
+        filename: "lean-4.36.0-linux_aarch64.zip",
+        sha256: "3f738f79418929e215b69661c7cc34dba193ee1db648cb9b5020efbd9118bab6",
+      },
+    },
+  },
+  "v4.34.1": {
+    version: "v4.34.1",
     assets: {
       darwin_aarch64: {
         filename: "lean-4.34.1-darwin_aarch64.zip",
@@ -46,7 +68,7 @@ export function parseLeanToolchain(raw: string): string {
 export function assertSupportedLean(version: string): string {
   if (!(version in SUPPORTED_RELEASES))
     throw new Error(
-      `Unsupported Lean toolchain ${version}. statechart supports only ${SUPPORTED_LEAN}.`,
+      `Unsupported Lean toolchain ${version}. statechart supports only ${SUPPORTED_LEANS.join(" and ")}.`,
     );
   return version;
 }

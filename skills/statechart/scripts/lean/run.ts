@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseFacts } from "./frontends/facts.ts";
-import { type Facts, shortName, SUPPORTED_LEAN } from "./ir.ts";
+import { type Facts, shortName, SUPPORTED_LEAN, SUPPORTED_LEANS } from "./ir.ts";
 import {
   assertSupportedLean,
   miseLeanTool,
@@ -146,7 +146,7 @@ async function verifyLeanVersion(input: {
   lean: string;
   env: NodeJS.ProcessEnv;
   cwd: string;
-  wanted: string;
+  wanted: readonly string[];
   source: string;
   signal: AbortSignal | undefined;
 }): Promise<void> {
@@ -163,9 +163,9 @@ async function verifyLeanVersion(input: {
     );
   }
   const found = parseLeanVersionOutput(probe.stdout);
-  if (found !== input.wanted) {
+  if (!found || !input.wanted.includes(found)) {
     throw new Error(
-      `${input.source} is Lean ${found ?? "unknown"}, but statechart requires ${input.wanted}.`,
+      `${input.source} is Lean ${found ?? "unknown"}, but statechart requires ${input.wanted.join(" or ")}.`,
     );
   }
 }
@@ -175,7 +175,10 @@ async function resolveToolchain(input: {
   pinnedVersion: string | undefined;
   signal: AbortSignal | undefined;
 }): Promise<Toolchain> {
-  const wanted = input.pinnedVersion ? assertSupportedLean(input.pinnedVersion) : SUPPORTED_LEAN;
+  // A pinned package runs exactly its pin; a file with no lean-toolchain runs on any supported version, and a mise
+  // install fetches the newest.
+  const wanted: readonly string[] = input.pinnedVersion ? [assertSupportedLean(input.pinnedVersion)] : SUPPORTED_LEANS;
+  const fetched = input.pinnedVersion ?? SUPPORTED_LEAN;
   const sysroot = process.env.LEAN_SYSROOT;
   if (sysroot) {
     const binDir = path.join(sysroot, "bin");
@@ -205,9 +208,9 @@ async function resolveToolchain(input: {
   });
   if (probe.status === 0 && !probe.error) {
     const found = parseLeanVersionOutput(probe.stdout);
-    if (found !== wanted) {
+    if (!found || !wanted.includes(found)) {
       throw new Error(
-        `Lean on PATH is ${found ?? "unknown"}, but statechart requires ${wanted}. Set LEAN_SYSROOT to a ${wanted} toolchain.`,
+        `Lean on PATH is ${found ?? "unknown"}, but statechart requires ${wanted.join(" or ")}. Set LEAN_SYSROOT to a ${fetched} toolchain.`,
       );
     }
     const lakeProbe = await runChild({
@@ -223,7 +226,7 @@ async function resolveToolchain(input: {
   }
 
   const platform = platformKeyOf({ platform: process.platform, arch: process.arch });
-  const toolSpec = platform ? miseLeanTool({ version: wanted, platform }) : undefined;
+  const toolSpec = platform ? miseLeanTool({ version: fetched, platform }) : undefined;
   if (toolSpec) {
     const miseEnv = { ...process.env, MISE_CEILING_PATHS: input.pkgDir };
     let where = await runChild({
@@ -281,7 +284,7 @@ async function resolveToolchain(input: {
 
   throw new Error(
     [
-      `Cannot find Lean ${wanted}.`,
+      `Cannot find Lean ${wanted.join(" or ")}.`,
       "Install elan (https://github.com/leanprover/elan) or set LEAN_SYSROOT.",
     ].join("\n"),
   );

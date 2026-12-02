@@ -311,13 +311,22 @@ test("parseFacts rejects wrong format version and malformed fields", () => {
   );
 });
 
-test("toolchain parser accepts v4.34.1 and rejects unsupported pins", () => {
+test("toolchain parser accepts v4.36.0 and v4.34.1 and rejects unsupported pins", () => {
   assert.equal(parseLeanToolchain("leanprover/lean4:v4.34.1\n"), "v4.34.1");
   assert.equal(parseLeanToolchain("4.34.1\n"), "v4.34.1");
+  assert.equal(parseLeanToolchain("leanprover/lean4:v4.36.0\n"), "v4.36.0");
   assert.equal(assertSupportedLean("v4.34.1"), "v4.34.1");
-  assert.throws(() => assertSupportedLean("v4.32.2"), /Unsupported Lean toolchain/);
+  assert.equal(assertSupportedLean("v4.36.0"), "v4.36.0");
+  for (const v of ["v4.32.2", "v4.35.0", "v4.36.0-rc1"])
+    assert.throws(() => assertSupportedLean(v), /Unsupported Lean toolchain/);
   const tool = miseLeanTool({ version: "v4.34.1", platform: "linux_x86_64" });
   assert.ok(
     tool && tool.includes("3013aba02bb8bf31b1cf8c9d956d60fb95bb1c10920dfe91abcaa59cb461ddac"),
+  );
+  // The digest GitHub lists for lean-4.36.0-linux.zip.
+  const tool436 = miseLeanTool({ version: "v4.36.0", platform: "linux_x86_64" });
+  assert.equal(
+    tool436,
+    "http:lean[url=https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.zip,checksum=sha256:92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a]@4.36.0",
   );
 });

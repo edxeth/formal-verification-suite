@@ -8,7 +8,7 @@ The tool works on one folder, `lean-check/`, at the root of the project under ch
 lean-check/
   manifest.json                    targets, commands, pins and approvals (format below)
   lean/                            one Lean package for all targets
-    lean-toolchain                 leanprover/lean4:v4.34.1
+    lean-toolchain                 leanprover/lean4:v4.36.0 (or v4.34.1): the Lean version lean-check runs
     lakefile.toml                  a lean_lib for the models and claims, one lean_exe (with root) per model runner
     <Lib>.lean                     the root library file: imports every Spec module (before step 4, the Model module)
     <Lib>/<Target>/Model.lean      the model: a second implementation in the source's structure, one input type to one output type

@@ -2,7 +2,7 @@
 
 Clean. Closed proof resting on standard axioms at most (Quot.sound, propext).
 
-File: `EquationArms.lean` · Module: `EquationArms` · Lean: `v4.34.1`
+File: `EquationArms.lean` · Module: `EquationArms` · Lean: `v4.36.0`
 Lemmas: 1 drawn of 1 · Proof blocks: 2 drawn of 2.
 
 ## Axioms
