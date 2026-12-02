@@ -59,14 +59,17 @@ def notToolchain (env : Environment) (tc : NameSet) (n : Name) : Bool :=
   | none => false
 
 /-- Constants the type or value of a constant names, plus an inductive type's constructors. -/
-def usedBy (ci : ConstantInfo) : Array Name :=
-  let used := ci.type.getUsedConstants ++ (ci.value?.map (·.getUsedConstants) |>.getD #[])
+def usedBy (ci : ConstantInfo) (proofs := false) : Array Name :=
+  -- `value?` gives a theorem's proof and an opaque's value only with `allowOpaque` (Lean v4.36.0).
+  let used := ci.type.getUsedConstants ++ (ci.value? (allowOpaque := proofs) |>.map (·.getUsedConstants) |>.getD #[])
   match ci with
   | .inductInfo v => used ++ v.ctors.toArray
   | _ => used
 
-/-- Every non-toolchain constant reached from `starts`, never entering `stop` and never a theorem's proof. -/
-def reach (env : Environment) (tc : NameSet) (starts : Array Name) (stop : Name → Bool := fun _ => false) : NameSet := Id.run do
+/-- Every non-toolchain constant reached from `starts`, never entering `stop`; with `proofs` also through theorem proofs and
+opaque values. -/
+def reach (env : Environment) (tc : NameSet) (starts : Array Name) (stop : Name → Bool := fun _ => false)
+    (proofs := false) : NameSet := Id.run do
   let mut seen : NameSet := {}
   let mut todo := starts.toList
   while !todo.isEmpty do
@@ -79,8 +82,8 @@ def reach (env : Environment) (tc : NameSet) (starts : Array Name) (stop : Name 
       if stop n then continue
       if let some ci := env.find? n then
         let used := match ci with
-          | .thmInfo _ => ci.type.getUsedConstants
-          | _ => usedBy ci
+          | .thmInfo _ => if proofs then usedBy ci true else ci.type.getUsedConstants
+          | _ => usedBy ci proofs
         todo := used.toList ++ todo
   return seen
 
@@ -233,6 +236,66 @@ partial def checkJson (env : Environment) (tc : NameSet) (insts : Array Expr) : 
         for n in na do if !todo.contains n then todo := todo.push n
   return found
 
+/-- Lean's 64-bit string hash (MurmurHash64A) of `s` under two prefixes, as 32 hex digits. -/
+def hash128 (s : String) : String :=
+  let hex (x : UInt64) := let d := Nat.toDigits 16 x.toNat; String.ofList (List.replicate (16 - d.length) '0' ++ d)
+  hex (hash ("1:" ++ s)) ++ hex (hash ("2:" ++ s))
+
+/-- Memo of `exprKey` by object address: every expression hashed stays alive in the environment, so no address is reused. -/
+abbrev KeyM := StateM (Std.HashMap USize String)
+
+/-- A hash of an expression's whole structure: every node with its kind, names, levels, literals and binder data, and its
+children's hashes (a Merkle hash, so a shared subterm costs one visit). -/
+unsafe def exprKey (e : Expr) : KeyM String := do
+  let p := ptrAddrUnsafe e
+  if let some k := (← get).get? p then return k
+  let node ← match e with
+    | .bvar i => pure s!"bvar {i}"
+    | .fvar f => pure s!"fvar {f.name}"
+    | .mvar m => pure s!"mvar {m.name}"
+    | .sort u => pure s!"sort {u}"
+    | .const n us => pure s!"const {n} {us}"
+    | .app f a => do pure s!"app {← exprKey f} {← exprKey a}"
+    | .lam n t b bi => do pure s!"lam {n} {repr bi} {← exprKey t} {← exprKey b}"
+    | .forallE n t b bi => do pure s!"pi {n} {repr bi} {← exprKey t} {← exprKey b}"
+    | .letE n t v b nd => do pure s!"let {n} {nd} {← exprKey t} {← exprKey v} {← exprKey b}"
+    | .lit (.natVal n) => pure s!"nat {n}"
+    | .lit (.strVal s) => pure s!"str {s.quote}"
+    | .mdata d b => do pure s!"mdata {d} {← exprKey b}"
+    | .proj s i b => do pure s!"proj {s} {i} {← exprKey b}"
+  let k := hash128 node
+  modify (·.insert p k)
+  return k
+
+/-- A hash of a constant as the kernel has it: kind, flags, universe parameters, type and value (a theorem's proof too). -/
+unsafe def constKey (ci : ConstantInfo) : KeyM String := do
+  let kind ← match ci with
+    | .inductInfo i => pure s!"induct {i.numParams} {i.numIndices} {i.all} {i.ctors} {i.isRec} {i.isUnsafe} {i.isReflexive} {i.numNested}"
+    | .ctorInfo c => pure s!"ctor {c.induct} {c.cidx} {c.numParams} {c.numFields} {c.isUnsafe}"
+    | .recInfo r => do pure s!"rec {r.all} {r.numParams} {r.numIndices} {r.numMotives} {r.numMinors} {r.k} {r.isUnsafe} {← r.rules.mapM fun x => do pure s!"{x.ctor} {x.nfields} {← exprKey x.rhs}"}"
+    | .defnInfo d => pure s!"defn {repr d.safety} {d.all}"
+    | .thmInfo t => pure s!"thm {t.all}"
+    | .opaqueInfo o => pure s!"opaque {o.isUnsafe} {o.all}"
+    | .axiomInfo a => pure s!"axiom {a.isUnsafe}"
+    | .quotInfo q => pure s!"quot {match q.kind with | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"}"
+  let value ← match ci.value? (allowOpaque := true) with
+    | some v => exprKey v
+    | none => pure "-"
+  return hash128 s!"{ci.name} {ci.levelParams} {kind} {← exprKey ci.type} {value}"
+
+/-- The audit key of a theorem (layout.md, "Audit verdicts"): a hash of every constant outside the toolchain that the
+theorem reaches through types, values, the proofs of the lemmas it cites, opaque values and constructors (`reach` with
+`proofs`), itself included, each under its name. A theorem's
+statechart verdict is computed from the term of its proof and of everything that term reaches (sorry, axioms, native
+code are constants), so two builds with the same key give the same verdict; the toolchain's own constants are fixed by
+the Lean version, which is part of the key lean-check builds from this. -/
+unsafe def auditKey (env : Environment) (tc : NameSet) (n : Name) : KeyM String := do
+  let names := (reach env tc #[n] (proofs := true)).toArray.qsort (fun a b => a.toString < b.toString)
+  let mut parts : Array String := #[]
+  for c in names do
+    if let some ci := env.find? c then parts := parts.push s!"{c} {← constKey ci}"
+  return hash128 ("\n".intercalate parts.toList)
+
 /-- The name a reader wrote: a private theorem without its `_private` prefix. -/
 def userName (n : Name) : Name := (privateToUserName? n).getD n
 
@@ -252,7 +315,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let tc ← toolchainModules env0 sysroot
   let inits := initDecls env0 tc
   if !inits.isEmpty then
-    IO.println (Json.mkObj [("format", toJson "lean-check-inspect"), ("version", toJson 3),
+    IO.println (Json.mkObj [("format", toJson "lean-check-inspect"), ("version", toJson 4),
       ("initializers", toJson (inits.map fun n => (userName n).toString))]).compress
     return 0
   -- Notation and pretty-printer extensions load only with initializers on.
@@ -266,19 +329,22 @@ unsafe def main (args : List String) : IO UInt32 := do
     return a
   -- Theorems declared in the spec module, private and `_`-named ones too, in declaration order. A theorem Lean made
   -- itself (an equation lemma, an abstracted proof) has no declaration range of its own and is left out.
-  let mut thms : Array (Name × ConstantInfo × Nat) := #[]
+  let mut thms : Array (Name × ConstantInfo × Nat × Nat) := #[]
   for (n, ci) in env.constants.map₁.toList do
     if moduleOf env n == some spec && ci matches .thmInfo _ then
       if let some r ← run (findDeclarationRangesCore? n) then
-        thms := thms.push (n, ci, r.range.pos.line)
-  thms := thms.qsort fun a b => a.2.2 < b.2.2
+        thms := thms.push (n, ci, r.range.pos.line, r.range.endPos.line)
+  thms := thms.qsort fun a b => a.2.2.1 < b.2.2.1
   -- The wrong versions T_rejects may use: the functions the manifest maps, when the wrong module defines them.
   let wrongFns := mappedNames.filter fun f => moduleOf env f == some wrong && (env.find? f matches some (.defnInfo _))
   let wrongMissing := mappedNames.filter fun f => !wrongFns.contains f
   let byName : Std.HashMap Name ConstantInfo := thms.foldl (fun m (n, ci, _) => m.insert (userName n) ci) {}
   let mut out : Array Json := #[]
   let mut reachStarts : Array Name := #[]
-  for (n0, ci, line) in thms do
+  let mut memo : Std.HashMap USize String := {}
+  for (n0, ci, line, endLine) in thms do
+    let (key, memo') := (auditKey env tc n0).run memo
+    memo := memo'
     let n := userName n0
     let doc ← findDocString? env n0 (includeBuiltin := false)
     let statement ← run (ppWith readerOpts ci.type)
@@ -290,7 +356,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | defs => explicitS ++ "\n" ++ defs
       else explicitS
     let mut fields : List (String × Json) :=
-      [("name", toJson n.toString), ("line", toJson line), ("doc", toJson (doc.map fun d => d.trimAscii.toString)),
+      [("name", toJson n.toString), ("line", toJson line), ("endLine", toJson endLine), ("key", toJson key), ("doc", toJson (doc.map fun d => d.trimAscii.toString)),
        ("statement", toJson statement), ("explicit", toJson explicitS), ("claim", toJson isClaim)]
     if isClaim then
       reachStarts := reachStarts.push n0
@@ -325,7 +391,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- Axioms of every theorem of the spec module, as compiled: cleanliness does not depend on which file holds the source.
   let standard := [``propext, ``Classical.choice, ``Quot.sound]
   let mut axiomsOut : Array Json := #[]
-  for (n0, _, _) in thms do
+  for (n0, _, _, _) in thms do
     let axs ← run (collectAxioms n0)
     let extra := axs.filter (!standard.contains ·)
     if !extra.isEmpty then
@@ -342,7 +408,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let bad := (fromMain.toList ++ fromClaims.toList).eraseDups.filterMap fun n =>
     (badKind env n).map fun k => Json.mkObj [("name", toJson (userName n).toString), ("kind", toJson k)]
   IO.println (Json.mkObj [
-    ("format", toJson "lean-check-inspect"), ("version", toJson 3), ("initializers", toJson ([] : List String)),
+    ("format", toJson "lean-check-inspect"), ("version", toJson 4), ("initializers", toJson ([] : List String)),
     ("axioms", Json.arr axiomsOut), ("json", toJson jsonFindings),
     ("theorems", Json.arr out), ("wrongFunctions", toJson (wrongFns.map (·.toString))),
     ("wrongMissing", toJson (wrongMissing.map (·.toString))),

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
@@ -216,6 +216,10 @@ describe("checkManifest", () => {
       [(m) => (m.targets.t.real = ["x", 3]), /bad targets.t.real/],
       [(m) => (m.targets.t.source.to = 0), /bad targets.t.source/],
       [(m) => (m.targets.t.source.sha256 = "abc"), /bad targets.t.source.sha256/],
+      // Copied ranges (trial 2, problem 3): optional, each a range like source.
+      [(m) => (m.targets.t.source.also = {}), /bad targets.t.source.also/],
+      [(m) => (m.targets.t.source.also = [{ file: "b.ts", from: 3, to: 2 }]), /bad targets.t.source.also\[0\]/],
+      [(m) => (m.targets.t.source.also = [{ file: "b.ts", from: 1, to: 2, sha256: "x" }]), /bad targets.t.source.also\[0\].sha256/],
       [(m) => (m.targets.t.spec = "S.txt"), /bad targets.t.spec/],
       // A spec path whose module is not a plain dotted name (fourth review: «» quoting) names another file than lake compiles.
       [(m) => (m.targets.t.spec = "lean-check/lean/N/«S».lean"), /bad targets.t.spec/],
@@ -366,16 +370,16 @@ describe("lakefile.toml (leanExe and the keys lean-check reads)", () => {
 // in the shape Inspect.lean prints for a real claim with a derived, matching companion (no `True` companions).
 
 const claimFacts = () => ({
-  format: "lean-check-inspect", version: 3, wrongFunctions: ["N.Wrong.triple"], wrongMissing: [] as string[],
+  format: "lean-check-inspect", version: 4, wrongFunctions: ["N.Wrong.triple"], wrongMissing: [] as string[],
   unsafe: [] as { name: string; kind: string }[], initializers: [] as string[], axioms: [] as { name: string; axioms: string[] }[], json: [] as string[],
   theorems: [
-    { name: "N.f_doubles", line: 2, doc: "f doubles.", claim: true, mentionsModel: true,
+    { name: "N.f_doubles", line: 1, endLine: 2, key: "k1", doc: "f doubles.", claim: true, mentionsModel: true,
       statement: "∀ (x : Int), 0 ≤ x → N.f x = x + x",
       explicit: "∀ (x : Int), @LE.le Int Int.instLEInt 0 x → @Eq Int (N.f x) (@HAdd.hAdd Int Int Int (@instHAdd Int Int.instAdd) x x)",
       witness: { needed: true, name: "N.f_doubles_witness", expected: "∃ x, 0 ≤ x", present: true, matches: true },
       rejects: { name: "N.f_doubles_rejects", expected: "¬∀ (x : Int), 0 ≤ x → N.Wrong.triple x = x + x", present: true, matches: true, wrong: ["N.Wrong.triple"] } },
-    { name: "N.f_doubles_witness", line: 5, doc: null, claim: false, statement: "∃ x, 0 ≤ x", explicit: "Exists fun x => 0 ≤ x" },
-    { name: "N.f_doubles_rejects", line: 7, doc: null, claim: false, statement: "¬∀ (x : Int), 0 ≤ x → N.Wrong.triple x = x + x", explicit: "Not ..." },
+    { name: "N.f_doubles_witness", line: 5, endLine: 6, key: "k2", doc: null, claim: false, statement: "∃ x, 0 ≤ x", explicit: "Exists fun x => 0 ≤ x" },
+    { name: "N.f_doubles_rejects", line: 7, endLine: 8, key: "k3", doc: null, claim: false, statement: "¬∀ (x : Int), 0 ≤ x → N.Wrong.triple x = x + x", explicit: "Not ..." },
   ],
 });
 type FactsJson = ReturnType<typeof claimFacts>;
@@ -383,22 +387,37 @@ type FactsJson = ReturnType<typeof claimFacts>;
 type Run = { code: number; out: string };
 type Project = {
   dir: string; base: string; run: (...args: string[]) => Run; write: (p: string, s: string, mode?: number) => void; facts: (f: (x: FactsJson) => void) => void;
-  /** How many times the stand-in statechart ran (one per audited theorem). */
-  runs: () => number;
+  /** How many theorems the stand-in statechart audited, and how many times it ran. */
+  runs: () => number; calls: () => number;
 };
 function project(): Project {
   const base = temp();
   // The tool finds statechart beside its own folder: copy it and put a stand-in statechart next to it.
   cpSync(scripts, join(base, "skills/lean-check/scripts"), { recursive: true });
   const write = (p: string, s: string, mode = 0o644) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, s); chmodSync(p, mode); };
-  // Stand-in statechart: exit 1 when the spec holds sorry, else 0; writes the three files the owner reads.
-  // Each run adds a line to base/statechart-runs (outside statechart's scripts, which are part of the audit key).
+  // Stand-in statechart (its Lean mode, FILE THEOREM... --out DIR): a theorem is a finding when the spec holds sorry,
+  // else clean; with one theorem the three files the owner reads go into DIR, with several into a folder each, named by
+  // position, beside verdicts.json. Each audited theorem adds a line to base/statechart-runs and each run one to
+  // base/statechart-calls (outside statechart's scripts, which are part of the audit key); base/statechart-error makes it
+  // fail with exit 2 (an error, then its usage text, as statechart prints), and base/statechart-touch makes it edit
+  // N/Other.lean, a module beside the spec, while it runs.
   write(join(base, "skills/statechart/scripts/statechart"), `#!/bin/sh
-echo "$2" >> "$(dirname "$0")/../../../statechart-runs"
-out=$4
-printf 'flowchart TD\\n' > "$out/lemmas.mmd"; printf 'flowchart TD\\n' > "$out/proof.mmd"
-if grep -q sorry "$1"; then printf '# %s\\n\\nUnproven gap (sorry).\\n' "$2" > "$out/report.md"; exit 1; fi
-printf '# %s\\n\\nClean.\\n' "$2" > "$out/report.md"
+base=$(dirname "$0")/../../..
+spec=$1; shift; ths=; while [ "$1" != --out ]; do ths="$ths $1"; shift; done; out=$2
+echo call >> "$base/statechart-calls"
+if [ -f "$base/statechart-error" ]; then printf 'boom\\n\\nUsage: statechart ...\\n' >&2; for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "  usage line $i" >&2; done; exit 2; fi
+if [ -f "$base/statechart-touch" ]; then echo "-- edited during the audit" >> "$(dirname "$spec")/Other.lean"; fi
+n=$(echo $ths | wc -w); code=0; exits=; i=0
+for th in $ths; do
+  echo "$th" >> "$base/statechart-runs"
+  d=$out; [ "$n" -eq 1 ] || d=$out/$i; i=$((i + 1)); mkdir -p "$d"
+  printf 'flowchart TD\\n' > "$d/lemmas.mmd"; printf 'flowchart TD\\n' > "$d/proof.mmd"
+  if grep -q sorry "$spec"; then printf '# %s\\n\\nUnproven gap (sorry).\\n' "$th" > "$d/report.md"; e=1; code=1
+  else printf '# %s\\n\\nClean.\\n' "$th" > "$d/report.md"; e=0; fi
+  exits="$exits\\"$th\\": $e, "
+done
+[ "$n" -eq 1 ] || printf '{%s"": 0}\\n' "$exits" > "$out/verdicts.json"
+exit $code
 `, 0o755);
   const bin = join(base, "bin");
   // Like elan, the stand-ins are the version that lean-toolchain in the working folder names, and the default 4.30.0
@@ -438,7 +457,7 @@ printf '# %s\\n\\nClean.\\n' "$2" > "$out/report.md"
     generator: ["node", "gen.mjs"], real: ["node", "runner.mjs", "2"], wrong: { triple: { real: ["node", "runner.mjs", "3"], lean: "N.Wrong.triple" } }, approved: {},
   } } }, null, 2));
   const run = (...args: string[]): Run => {
-    const r = spawnSync(join(base, "skills/lean-check/scripts/lean-check"), args, { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const r = spawnSync(join(base, "skills/lean-check/scripts/lean-check"), args, { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(base, "cache") } });
     return { code: r.status ?? -1, out: r.stdout + r.stderr };
   };
   const facts = (f: (x: FactsJson) => void) => {
@@ -446,8 +465,8 @@ printf '# %s\\n\\nClean.\\n' "$2" > "$out/report.md"
     writeFileSync(join(dir, "lean-check/lean/inspect.json"), JSON.stringify(x));
   };
   if (run("runner", "f").code !== 0) throw new Error("runner f failed");
-  const runs = () => (existsSync(join(base, "statechart-runs")) ? readFileSync(join(base, "statechart-runs"), "utf8").split("\n").filter(Boolean).length : 0);
-  return { dir, base, run, write: w, facts, runs };
+  const count = (f: string) => (existsSync(join(base, f)) ? readFileSync(join(base, f), "utf8").split("\n").filter(Boolean).length : 0);
+  return { dir, base, run, write: w, facts, runs: () => count("statechart-runs"), calls: () => count("statechart-calls") };
 }
 const editManifest = (dir: string, f: (t: any) => void) => {
   const p = join(dir, "lean-check/manifest.json");
@@ -566,8 +585,9 @@ describe("check (end to end with stand-ins)", () => {
     expect(r.code, label).toBe(1);
   }, 20000);
 
-  // Audit reuse: a check whose spec module, imports, toolchain, statechart and audit code are unchanged reuses the
-  // stored verdicts instead of running statechart; any change, or another set of theorems, runs it again.
+  // Audit reuse, per theorem (layout.md "Audit verdicts"): a theorem whose key (its own lines and doc, the term closure
+  // Inspect hashes, the spec outside every theorem, the toolchain, statechart and lean-check) is unchanged keeps its
+  // verdict; the others are audited again, together in one statechart run.
   describe("audit reuse", () => {
     const audited = () => {
       const p = ready();
@@ -577,24 +597,29 @@ describe("check (end to end with stand-ins)", () => {
     };
     const verdicts = (p: Project) => JSON.parse(readFileSync(join(p.dir, "lean-check/audit/f/verdicts.json"), "utf8"));
 
+    test("one statechart run audits every theorem of a target", SPAWNS, () => {
+      const p = audited();
+      expect(p.calls()).toBe(1);
+    });
+
     test("a second check with nothing changed runs statechart zero times, says so and keeps the owner's files", SPAWNS, () => {
       const p = audited();
       const r = p.run("check");
       expect(p.runs()).toBe(3);
-      expect(r.out).toMatch(/audit: unchanged since [0-9a-f]{12}, 3 verdicts reused/);
+      expect(r.out).toContain("audit: 3 of 3 verdicts reused");
       expect(r.out).toContain("check: everything holds");
       expect(r.code).toBe(0);
       for (const f of ["lemmas.mmd", "proof.mmd", "report.md"]) expect(existsSync(join(p.dir, "lean-check/audit/f/f_doubles", f))).toBe(true);
       expect(Object.keys(verdicts(p).theorems)).toEqual(["f_doubles", "f_doubles_witness", "f_doubles_rejects"]);
     });
 
-    const changes: [string, (p: Project) => void][] = [
-      ["the spec changed", (p) => p.write("lean-check/lean/N/S.lean", "/-- f doubles. -/\ntheorem f_doubles (x : Int) (h : 0 ≤ x) : f x = x + x := by simp; omega\n")],
+    const everything: [string, (p: Project) => void][] = [
       ["the toolchain changed", (p) => writeFileSync(join(p.base, "bin/lean-version"), "Lean (version 4.36.0, other build)\n")],
       ["statechart's scripts changed", (p) => writeFileSync(join(p.base, "skills/statechart/scripts/statechart"), `${readFileSync(join(p.base, "skills/statechart/scripts/statechart"), "utf8")}# changed\n`)],
       ["lean-check's audit code changed", (p) => writeFileSync(join(p.base, "skills/lean-check/scripts/lean-check.ts"), `${readFileSync(join(p.base, "skills/lean-check/scripts/lean-check.ts"), "utf8")}// changed\n`)],
+      ["the spec outside every theorem changed", (p) => p.write("lean-check/lean/N/S.lean", `${readFileSync(join(p.dir, "lean-check/lean/N/S.lean"), "utf8")}${"\n".repeat(8)}set_option pp.all true\n`)],
     ];
-    test.each(changes)("the audit runs again when %s", (_label, change) => {
+    test.each(everything)("every theorem is audited again when %s", (_label, change) => {
       const p = audited();
       change(p);
       const r = p.run("check");
@@ -603,47 +628,104 @@ describe("check (end to end with stand-ins)", () => {
       expect(r.code).toBe(0);
     }, 20000);
 
-    test("an added theorem with the spec module's key unchanged runs the audit again (the stored set must equal the current one)", SPAWNS, () => {
+    const one: [string, (p: Project) => void][] = [
+      ["its lines changed", (p) => p.write("lean-check/lean/N/S.lean", "/-- f doubles. -/\ntheorem f_doubles (x : Int) (h : 0 ≤ x) : f x = x + x := by simp; omega\n")],
+      ["its sentence changed", (p) => p.facts((x) => { x.theorems[0].doc = "f doubles, always."; })],
+      ["something its proof reaches changed (Inspect's key)", (p) => p.facts((x) => { x.theorems[0].key = "k1 changed"; })],
+    ];
+    test.each(one)("only the theorem is audited again when %s", (_label, change) => {
       const p = audited();
-      p.facts((x) => { x.theorems.push({ name: "N.f_extra", line: 9, doc: null, claim: false, statement: "True", explicit: "True" }); });
+      change(p);
       const r = p.run("check");
-      expect(r.out).not.toContain("verdicts reused");
-      expect(p.runs()).toBe(7);
+      expect(r.out).toContain("audit: 2 of 3 verdicts reused");
+      expect(p.runs()).toBe(4);
+      expect(readFileSync(join(p.base, "statechart-runs"), "utf8").split("\n").at(-2)).toBe("N.f_doubles");
+    }, 20000);
+
+    test("an added theorem alone is audited; a removed one takes its files with it", SPAWNS, () => {
+      const p = audited();
+      p.facts((x) => { x.theorems.push({ name: "N.f_extra", line: 9, endLine: 9, key: "k4", doc: null, claim: false, statement: "True", explicit: "True" }); });
+      expect(p.run("check").out).toContain("audit: 3 of 4 verdicts reused");
+      expect(p.runs()).toBe(4);
       expect(Object.keys(verdicts(p).theorems)).toContain("f_extra");
+      p.facts((x) => { x.theorems.pop(); x.theorems.pop(); });
+      expect(p.run("check").out).toContain("audit: 2 of 2 verdicts reused");
+      expect(p.runs()).toBe(4);
+      expect(existsSync(join(p.dir, "lean-check/audit/f/f_doubles_rejects"))).toBe(false);
     });
 
-    test("a removed theorem runs the audit again", SPAWNS, () => {
+    test("a fresh checkout reuses the verdicts and files of the per-user store", SPAWNS, () => {
       const p = audited();
-      p.facts((x) => { x.theorems.pop(); });
+      rmSync(join(p.dir, "lean-check/audit"), { recursive: true });
       const r = p.run("check");
-      expect(r.out).not.toContain("verdicts reused");
-      expect(p.runs()).toBe(5);
+      expect(r.out).toContain("audit: 3 of 3 verdicts reused");
+      expect(p.runs()).toBe(3);
+      for (const f of ["lemmas.mmd", "proof.mmd", "report.md"]) expect(existsSync(join(p.dir, "lean-check/audit/f/f_doubles", f))).toBe(true);
+      expect(r.code).toBe(0);
     });
 
-    test("a reused finding stays a finding", SPAWNS, () => {
+    test("a reused finding stays a finding, from the checkout and from the per-user store", SPAWNS, () => {
       const p = ready();
       p.write("lean-check/lean/N/S.lean", "theorem f_doubles : True := by sorry\n");
       const first = p.run("check");
       expect(first.out).toMatch(/audit of f_doubles is not clean: Unproven gap/);
       expect(first.code).toBe(1);
       const runs = p.runs();
-      const again = p.run("check");
-      expect(p.runs()).toBe(runs);
-      expect(again.out).toMatch(/verdicts reused/);
-      expect(again.out).toMatch(/audit of f_doubles is not clean: Unproven gap/);
-      expect(again.code).toBe(1);
+      for (const fresh of [false, true]) {
+        if (fresh) rmSync(join(p.dir, "lean-check/audit"), { recursive: true });
+        const again = p.run("check");
+        expect(p.runs()).toBe(runs);
+        expect(again.out).toContain("verdicts reused");
+        expect(again.out).toMatch(/audit of f_doubles is not clean: Unproven gap/);
+        expect(again.code).toBe(1);
+      }
     });
 
-    test("a stored error verdict, or a missing report.md, is never reused", SPAWNS, () => {
-      const p = audited();
-      const v = verdicts(p);
-      v.theorems.f_doubles_witness = { verdict: "error", detail: "boom" };
-      writeFileSync(join(p.dir, "lean-check/audit/f/verdicts.json"), JSON.stringify(v));
+    // Fable review F5: a module edited while the audit runs is audited in its new state, so nothing is kept under a key.
+    test("a Lean file edited while statechart runs keeps no verdict: the next check audits again", SPAWNS, () => {
+      const p = ready();
+      p.write("lean-check/lean/N/Other.lean", "-- a module beside the spec\n");
+      writeFileSync(join(p.base, "statechart-touch"), "");
+      expect(p.run("check").code).toBe(0);
+      expect(p.runs()).toBe(3);
+      rmSync(join(p.base, "statechart-touch"));
       expect(p.run("check").out).not.toContain("verdicts reused");
       expect(p.runs()).toBe(6);
+      expect(existsSync(join(p.base, "cache/lean-check/audit"))).toBe(true);
+      expect(p.run("check").out).toContain("audit: 3 of 3 verdicts reused");
+    });
+
+    // Fable closure review F9: an editor's lock file (Emacs .#Spec.lean, a dangling link) is not a Lean source.
+    test("a dot-named entry such as an editor lock file is skipped, not read", SPAWNS, () => {
+      const p = ready();
+      symlinkSync("owner@host.1234:1700000000", join(p.dir, "lean-check/lean/N/.#S.lean"));
+      const r = p.run("check");
+      expect(r.out).toContain("check: everything holds");
+      expect(r.code).toBe(0);
+    });
+
+    test("an error is never kept: the next check audits again", SPAWNS, () => {
+      const p = ready();
+      writeFileSync(join(p.base, "statechart-error"), "");
+      const r = p.run("check");
+      // The error line, not the tail of statechart's usage text (fable review F4).
+      expect(r.out).toMatch(/audit of f_doubles failed: statechart exit 2: boom/);
+      expect(r.out).not.toContain("usage line");
+      expect(r.code).toBe(2);
+      rmSync(join(p.base, "statechart-error"));
+      expect(p.run("check").code).toBe(0);
+      expect(p.runs()).toBe(3);
+    });
+
+    test("a stored error verdict, or a missing report.md, is not reused from the checkout", SPAWNS, () => {
+      const p = audited();
+      rmSync(join(p.base, "cache"), { recursive: true });
+      const v = verdicts(p);
+      v.theorems.f_doubles_witness = { ...v.theorems.f_doubles_witness, verdict: "error", detail: "boom" };
+      writeFileSync(join(p.dir, "lean-check/audit/f/verdicts.json"), JSON.stringify(v));
       rmSync(join(p.dir, "lean-check/audit/f/f_doubles/report.md"));
-      expect(p.run("check").out).not.toContain("verdicts reused");
-      expect(p.runs()).toBe(9);
+      expect(p.run("check").out).toContain("audit: 1 of 3 verdicts reused");
+      expect(p.runs()).toBe(5);
     });
   });
 
@@ -656,6 +738,13 @@ describe("check (end to end with stand-ins)", () => {
     expect(JSON.parse(p.run("statements", "f", "--json").out)[0]).toMatchObject({ theorem: "f_doubles", sentence: "f doubles.", approval: "awaiting", approvedBy: null });
     p.run("approve", "f", "f_doubles", "--by", "Owner");
     expect(JSON.parse(p.run("statements", "f", "--json").out)[0]).toMatchObject({ approval: "approved", approvedBy: "Owner" });
+  });
+
+  // Trial 2, problem 6: a doc comment over several lines prints as one indented sentence.
+  test("statements folds the line breaks of a sentence", SPAWNS, () => {
+    const p = project();
+    p.facts((x) => { x.theorems[0].doc = "f doubles\nits   input."; });
+    expect(p.run("statements", "f").out).toContain("\n  f doubles its input.\n");
   });
 
   test("usage and setup errors exit 2 and name the operation and the bad value; pin needs only the source", SPAWNS, () => {
@@ -672,7 +761,24 @@ describe("check (end to end with stand-ins)", () => {
     q.write("lean-check/manifest.json", JSON.stringify({ format: "lean-check", version: 1, targets: { f: { source: { file: "src/f.ts", from: 2, to: 2 } } } }));
     expect(q.run("pin", "f").code).toBe(0);
     // SKILL.md step 1's done condition: drift names the target unchanged with only rule and source written.
-    expect(q.run("drift")).toMatchObject({ code: 0, out: expect.stringContaining("source lines src/f.ts:2-2 unchanged") });
+    expect(q.run("drift")).toMatchObject({ code: 0, out: expect.stringContaining("f: source lines src/f.ts:2-2 unchanged") });
+  });
+
+  // Trial 2, problem 3: lines the model copies from another file (a constant) are pinned beside the source, and drift
+  // and check fail when they change.
+  test("pin pins every copied range in source.also; drift and check name the target and fail when one changes", SPAWNS, () => {
+    const p = project();
+    p.write("src/k.ts", "export const K = 2;\n");
+    editManifest(p.dir, (t) => { t.source.also = [{ file: "src/k.ts", from: 1, to: 1 }]; });
+    const unpinned = p.run("drift");
+    expect(unpinned.out).toContain("f: copied lines src/k.ts:1-1 are not pinned (run pin f)");
+    expect(unpinned.code).toBe(1);
+    expect(p.run("pin", "f").code).toBe(0);
+    p.run("approve", "f", "f_doubles", "--by", "Owner");
+    expect(p.run("drift")).toMatchObject({ code: 0, out: expect.stringContaining("f: copied lines src/k.ts:1-1 unchanged") });
+    expect(p.run("check").code).toBe(0);
+    p.write("src/k.ts", "export const K = 3;\n");
+    for (const cmd of ["drift", "check"]) expect(p.run(cmd), cmd).toMatchObject({ code: 1, out: expect.stringContaining("f: copied lines src/k.ts:1-1 changed since pin") });
   });
 
   // Version selection: lean and lake are asked in lean-check/lean, where elan reads the project's lean-toolchain.
@@ -693,6 +799,14 @@ describe("check (end to end with stand-ins)", () => {
     p.write("lean-check/lean/lean-toolchain", "leanprover/lean4:v4.36.0\n");
     writeFileSync(join(p.base, "bin/lean-version"), "Lean (version 4.34.1, not elan)\n");
     expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("names v4.36.0") });
+  });
+
+  // Fable review F3: two theorems of the spec with one short name showed one verdict (a sorry one as clean).
+  test("two theorems of the spec with the same short name are refused with exit 2 (audit folders are keyed by short name)", SPAWNS, () => {
+    const p = ready();
+    p.facts((x) => { x.theorems.push({ ...x.theorems[1], name: "M.f_doubles_witness" }); });
+    for (const args of [["check"], ["audit", "f"]])
+      expect(p.run(...args), args.join(" ")).toMatchObject({ code: 2, out: expect.stringContaining("theorems share the short name f_doubles_witness") });
   });
 
   test("two claims with the same short name are refused with exit 2 (approvals are keyed by short name)", SPAWNS, () => {

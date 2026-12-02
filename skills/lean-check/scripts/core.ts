@@ -110,7 +110,9 @@ export const exitCode = (outcomes: Outcome[]): 0 | 1 | 2 =>
 export type Command = string[];
 /** A wrong version: the real-code command and the Lean function of the wrong module that must print the same. */
 export type WrongVersion = { real: Command; lean: string };
-export type Source = { file: string; from: number; to: number; sha256?: string };
+export type Range = { file: string; from: number; to: number; sha256?: string };
+/** The pinned function, and the ranges of other files whose code or constants the model copies (`also`, optional). */
+export type Source = Range & { also?: Range[] };
 export type Target = {
   rule: string;
   source: Source;
@@ -148,9 +150,16 @@ export function checkSource(raw: unknown, name: string): Source {
   const t = checkHead(raw)[name];
   if (!t || typeof t !== "object") bad(`targets.${name}`, t);
   const s = (t as Record<string, unknown>).source as Record<string, unknown> | undefined;
-  if (!s || typeof s !== "object" || typeof s.file !== "string" || s.file === "" || !Number.isInteger(s.from) || !Number.isInteger(s.to) || (s.from as number) < 1 || (s.to as number) < (s.from as number))
-    bad(`targets.${name}.source`, s);
-  if (s!.sha256 !== undefined && (typeof s!.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(s!.sha256))) bad(`targets.${name}.source.sha256`, s!.sha256);
+  const range = (r: Record<string, unknown> | undefined, field: string) => {
+    if (!r || typeof r !== "object" || typeof r.file !== "string" || r.file === "" || !Number.isInteger(r.from) || !Number.isInteger(r.to) || (r.from as number) < 1 || (r.to as number) < (r.from as number))
+      bad(field, r);
+    if (r!.sha256 !== undefined && (typeof r!.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(r!.sha256))) bad(`${field}.sha256`, r!.sha256);
+  };
+  range(s, `targets.${name}.source`);
+  if (s!.also !== undefined) {
+    if (!Array.isArray(s!.also)) bad(`targets.${name}.source.also`, s!.also);
+    (s!.also as Record<string, unknown>[]).forEach((r, i) => range(r, `targets.${name}.source.also[${i}]`));
+  }
   return s as unknown as Source;
 }
 
