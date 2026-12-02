@@ -340,7 +340,7 @@ ${arms}
  * The Lean versions lean-check runs, newest first. A project names one in lean-check/lean/lean-toolchain; elan runs that
  * one for every lean and lake started in that folder. Inspect.lean must compile and behave the same on each.
  */
-export const SUPPORTED_LEAN = ["4.36.0", "4.34.1"] as const;
+export const SUPPORTED_LEAN = ["4.36.0"] as const;
 
 /**
  * The version a lean-toolchain file names, when it is one of SUPPORTED_LEAN: `leanprover/lean4:v4.36.0`, `v4.36.0` or
