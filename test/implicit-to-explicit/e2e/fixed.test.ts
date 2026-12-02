@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
-const STATECHART = process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart");
+const STATECHART = process.env.STATECHART_SKILL ?? path.join(REPO, "skills", "statechart");
 const ENV = { HOME: os.homedir(), USER: process.env.USER ?? "", LOGNAME: process.env.USER ?? "", TERM: "dumb", SHELL: "/bin/zsh" };
 const q = (a: string) => "'" + a.replace(/'/g, "'\\''") + "'";
 type J = Record<string, any>;

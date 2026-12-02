@@ -180,9 +180,9 @@ const runToFiles = (
     });
   });
 
-// Fork (formal-verification): never install Java and TLC with mise. In this setup TLA2TOOLS and JAVA point at
-// everystate-java, which runs everystate; a process without them must stop, not check with Java TLC instead.
-async function findTlc(_cwd: string) {
+// Fork (formal-verification): never install Java and TLC with mise. In this setup JAVA is everystate-java, which runs
+// everystate and ignores the jar that TLA2TOOLS names; a process without them must stop, not check with Java TLC instead.
+async function findTlc() {
   const { TLA2TOOLS, JAVA } = process.env;
   if (!TLA2TOOLS || !JAVA)
     throw new Error(
@@ -265,7 +265,7 @@ export async function check(specFile: string, configFile: string): Promise<Check
   const folder = path.dirname(path.resolve(specFile));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-"));
   try {
-    const tlc = await findTlc(dir);
+    const tlc = await findTlc();
     const config = (name: string, sections: ConfigSection[], extra: string[]) => {
       fs.writeFileSync(path.join(dir, `${name}.cfg`), configText(sections, extra));
       return [`-metadir`, path.join(dir, `meta-${name}`), "-config", path.join(dir, `${name}.cfg`)];

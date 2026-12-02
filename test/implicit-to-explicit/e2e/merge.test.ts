@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
-const STATECHART = process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart");
+const STATECHART = process.env.STATECHART_SKILL ?? path.join(REPO, "skills", "statechart");
 type J = Record<string, any>;
 
 // the ledger's commit: the fixture as committed (a fixed date gives one hash), so that check can count the files

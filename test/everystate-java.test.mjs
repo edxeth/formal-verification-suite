@@ -2,7 +2,7 @@
 // The invariant under test: a spec in a repository that declares everystate runs exactly that pin or the
 // stand-in stops with exit 2; it never falls back silently. Unpinned specs run the fallback.
 // Run: node --test test/
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,8 +21,15 @@ function fakeEverystate(file, version, name = version) {
   fs.writeFileSync(file, `#!/bin/sh\ncase "$1" in --version) echo "everystate ${version}" ;; *) echo "ENGINE ${name}" ;; esac\n`, { mode: 0o755 });
 }
 
+// Every sandbox is removed after its test, also when the test fails.
+const sandboxes = [];
+afterEach(() => {
+  for (const root of sandboxes.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
 function sandbox() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fv-test-")));
+  sandboxes.push(root);
   const home = path.join(root, "home");
   fakeEverystate(path.join(home, ".local/share/everystate/everystate"), "9.9.9", "fallback");
   return { root, home };
@@ -236,6 +243,28 @@ test("--which with no runnable fallback stops with exit 2 naming it", () => {
   assert.equal(w.stdout, "");
 });
 
+// Review A7: --which refuses an empty or non-folder argument and a fallback that is not a regular file (a directory
+// passes the execute-permission check).
+test("--which with an empty argument, a file for FOLDER, or a fallback that is a directory stops with exit 2", () => {
+  const { root, home } = sandbox();
+  const file = path.join(root, "S.tla");
+  fs.writeFileSync(file, "");
+  for (const [folder, message] of [["", /--which: FOLDER is empty/], [file, /--which: .*S\.tla is not a folder/]]) {
+    const w = which(home, folder);
+    assert.equal(w.status, 2, w.stdout + w.stderr);
+    assert.match(w.stderr, message);
+    assert.equal(w.stdout, "");
+  }
+  const fallback = path.join(home, ".local/share/everystate/everystate");
+  fs.rmSync(fallback);
+  fs.mkdirSync(fallback);
+  fs.mkdirSync(path.join(root, "loose"));
+  const w = which(home, path.join(root, "loose"));
+  assert.equal(w.status, 2, w.stdout + w.stderr);
+  assert.match(w.stderr, /no runnable everystate at .*\.local\/share\/everystate\/everystate/);
+  assert.equal(w.stdout, "");
+});
+
 // Review F5: the pick rule over generated layouts. Folders root/r/a/b, the spec in b; r is a repository or not. Each
 // of r, a, b may hold a package.json that declares everystate (in one of the three fields) or not, and r or a may
 // hold node_modules/everystate with a package version and a native --version of their own. The folder is given as
@@ -304,7 +333,6 @@ test("property: java mode and --which pick the binary the rule names, or both st
       assert.equal(which.status, 0, which.stderr);
       assert.equal(which.stdout, want.binary + "\n");
     }
-    fs.rmSync(root, { recursive: true, force: true });
   }), { numRuns: 80 });
 });
 

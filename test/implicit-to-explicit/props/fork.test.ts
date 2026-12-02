@@ -1,7 +1,6 @@
 // Tests of this repository's fork (AGENTS.md): try runs the everystate that $JAVA --which (this setup's stand-in,
 // bin/everystate-java) picks for the spec's folder, the one statechart runs (a declared pin or exit 2, never a fallback,
-// never npx, never Java); and the tool finds statechart beside the installed skill folder when that folder is a symlink.
-// Fake everystate binaries and a fake statechart; the real bin/everystate-java of this repository.
+// never npx, never Java). Fake everystate binaries; the real bin/everystate-java of this repository.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -153,22 +152,3 @@ for (const java of ["everystate-java", "bin/everystate-java", "./bin/everystate-
     fs.rmSync(s.root, { recursive: true });
   });
 }
-
-// The installed layout: ~/.agents/skills/implicit-to-explicit is a symlink to this repository's skills folder, and
-// statechart is installed beside the link only (this repository's skills/ has no statechart).
-test("fork: runs finds statechart beside a symlinked skill folder", () => {
-  const s = sandbox();
-  const skills = path.join(s.root, "skills");
-  fs.mkdirSync(path.join(skills, "statechart", "scripts"), { recursive: true });
-  fs.symlinkSync(SKILL, path.join(skills, "implicit-to-explicit"));
-  const called = path.join(s.root, "statechart.called");
-  // a fake statechart that notes the call and writes nothing, so runs stops after the first config
-  fs.writeFileSync(path.join(skills, "statechart", "scripts", "statechart"), "#!/bin/sh\necho \"$@\" >> '" + called + "'\nexit 2\n", { mode: 0o755 });
-  const env = { HOME: s.home, PATH: NODE_PATH, TERM: "dumb", JAVA: STAND_IN, TLA2TOOLS: "everystate" };
-  const r = spawnSync(path.join(skills, "implicit-to-explicit", "scripts", "ledger"), ["runs", "docs/state-machines.json", "--machine", "order"], { cwd: s.shop, env, encoding: "utf8", timeout: 60_000 });
-  const out = r.stdout + r.stderr;
-  assert.doesNotMatch(out, /no statechart skill/);
-  assert.ok(fs.existsSync(called), "the statechart beside the link did not run:\n" + out);
-  assert.match(fs.readFileSync(called, "utf8"), /Order\.tla --config .*MC_code\.cfg/);
-  fs.rmSync(s.root, { recursive: true });
-});

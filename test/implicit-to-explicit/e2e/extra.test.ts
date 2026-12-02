@@ -9,7 +9,7 @@ import { parseStatechart, buildPage, machineMermaid, machineMap } from "../../..
 import { realPele } from "../props/pele.ts";
 
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
-const STATECHART = process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart");
+const STATECHART = process.env.STATECHART_SKILL ?? path.join(REPO, "skills", "statechart");
 const ENV = { HOME: os.homedir(), USER: process.env.USER ?? "", LOGNAME: process.env.USER ?? "", TERM: "dumb", SHELL: "/bin/zsh" };
 const q = (a: string) => "'" + a.replace(/'/g, "'\\''") + "'";
 

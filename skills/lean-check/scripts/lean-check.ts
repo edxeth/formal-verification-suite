@@ -16,9 +16,7 @@ const root = process.cwd();
 const leanDir = join(root, "lean-check", "lean");
 const manifestPath = join(root, "lean-check", "manifest.json");
 const here = dirname(fileURLToPath(import.meta.url));
-// statechart sits beside the skill folder as installed. That folder can be a symlink (a fork linked from its
-// repository), and the runtime resolves import.meta.url through it, so take the path the launcher ran.
-const statechart = resolve(dirname(process.argv[1]), "../../statechart/scripts/statechart");
+const statechart = resolve(here, "../../statechart/scripts/statechart");
 const inspector = join(here, "Inspect.lean");
 
 type Item = { outcome: Outcome; text: string };

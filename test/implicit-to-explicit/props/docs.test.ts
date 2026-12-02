@@ -1,7 +1,6 @@
 // The tool's lists agree with the skill's documents: G4 (kinds) and the format document (references/ledger.md).
 import { test } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { PELE_VERSION, PELE_OPTIONS, CHART_CSS } from "../../../skills/implicit-to-explicit/scripts/render.ts";
 import * as hegel from "@hegeldev/hegel";
@@ -39,7 +38,7 @@ test("references/ledger.md lists exactly the validator's fields and values", () 
 // Fifth batch: the tool holds Pele's version (and the options and chart colours) as constants; they must
 // equal what statechart/references/render.md names. Also the dev dependency pins the same Pele.
 test("the Pele version, options and chart colours equal statechart/references/render.md", () => {
-  const skill = process.env.STATECHART_SKILL ?? path.join(os.homedir(), ".agents", "skills", "statechart");
+  const skill = process.env.STATECHART_SKILL ?? path.resolve(import.meta.dirname, "..", "..", "..", "skills", "statechart");
   const md = fs.readFileSync(path.join(skill, "references", "render.md"), "utf8");
   const v = /`pele@([0-9]+\.[0-9]+\.[0-9]+)`/.exec(md);
   if (!v || v[1] !== PELE_VERSION) throw new Error("render.md names pele@" + (v && v[1]) + ", the tool holds " + PELE_VERSION);

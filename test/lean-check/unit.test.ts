@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
@@ -359,15 +359,10 @@ type FactsJson = ReturnType<typeof claimFacts>;
 
 type Run = { code: number; out: string };
 type Project = { dir: string; run: (...args: string[]) => Run; write: (p: string, s: string, mode?: number) => void; facts: (f: (x: FactsJson) => void) => void };
-function project(opts: { linked?: boolean } = {}): Project {
+function project(): Project {
   const base = temp();
   // The tool finds statechart beside its own folder: copy it and put a stand-in statechart next to it.
-  // linked: the skills folder holds a symlink to the skill, as in a fork linked from its repository; no statechart beside the target.
-  if (opts.linked) {
-    cpSync(scripts, join(base, "fork/lean-check/scripts"), { recursive: true });
-    mkdirSync(join(base, "skills"), { recursive: true });
-    symlinkSync(join(base, "fork/lean-check"), join(base, "skills/lean-check"));
-  } else cpSync(scripts, join(base, "skills/lean-check/scripts"), { recursive: true });
+  cpSync(scripts, join(base, "skills/lean-check/scripts"), { recursive: true });
   const write = (p: string, s: string, mode = 0o644) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, s); chmodSync(p, mode); };
   // Stand-in statechart: exit 1 when the spec holds sorry, else 0; writes the three files the owner reads.
   write(join(base, "skills/statechart/scripts/statechart"), `#!/bin/sh
@@ -481,8 +476,8 @@ describe("compare (end to end with stand-in commands)", () => {
 });
 
 describe("check (end to end with stand-ins)", () => {
-  const ready = (opts: { linked?: boolean } = {}) => {
-    const p = project(opts);
+  const ready = () => {
+    const p = project();
     expect(p.run("pin", "f").code).toBe(0);
     expect(p.run("approve", "f", "f_doubles", "--by", "Owner").code).toBe(0);
     return p;
@@ -496,14 +491,6 @@ describe("check (end to end with stand-ins)", () => {
     for (const f of ["lemmas.mmd", "proof.mmd", "report.md"]) expect(existsSync(join(p.dir, "lean-check/audit/f/f_doubles", f))).toBe(true);
     // Every theorem Lean lists is audited, companions too.
     expect(Object.keys(JSON.parse(readFileSync(join(p.dir, "lean-check/audit/f/verdicts.json"), "utf8")).theorems)).toEqual(["f_doubles", "f_doubles_witness", "f_doubles_rejects"]);
-  });
-
-  // Fork of 2026-12-01: the skill is a symlinked folder; statechart sits beside the link, not beside the link's target.
-  test("finds statechart beside a symlinked skill folder", SPAWNS, () => {
-    const p = ready({ linked: true });
-    const r = p.run("check");
-    expect(r.out).toContain("check: everything holds");
-    expect(r.code).toBe(0);
   });
 
   const findings: [string, (p: Project) => void, RegExp][] = [

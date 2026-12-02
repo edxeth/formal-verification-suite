@@ -9,11 +9,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# Installed as in ~/.agents/skills: the skill as a symlink to this repository, the installed statechart beside it.
-mkdir "$work/skills"
-ln -s "$repo/skills/lean-check" "$work/skills/lean-check"
-ln -s "$(readlink -f "${STATECHART_DIR:-$HOME/.agents/skills/statechart}")" "$work/skills/statechart"
-tool=$work/skills/lean-check/scripts/lean-check
+tool=$repo/skills/lean-check/scripts/lean-check
 example=$repo/skills/lean-check/references/example
 S=lean-check/lean/Checks/Discount/Spec.lean
 M=lean-check/lean/Checks/Discount/Model.lean

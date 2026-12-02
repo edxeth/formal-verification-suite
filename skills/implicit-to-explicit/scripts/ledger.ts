@@ -40,17 +40,15 @@ function sh(cmd: string, args: string[], opts: { cwd?: string } = {}): Promise<{
 }
 
 const DEADLOCK = "NoDeadlock";
-// statechart sits beside the skill folder as installed. That folder can be a symlink (a fork linked from its
-// repository), and Node resolves import.meta.url through it, so take the path the launcher ran.
-const sibling = () => path.resolve(path.dirname(process.argv[1]), "..", "..", "statechart");
+const SIBLING = path.join(HERE, "..", "..", "statechart");
 
 // The checker that statechart runs. statechart (this setup's fork) runs $JAVA with TLA2TOOLS as its jar, and refuses
 // without them or with a relative JAVA; try follows the same rule. In this setup JAVA is everystate-java, the
 // stand-in for Java, and `$JAVA --which FOLDER` names the binary it runs for a spec in FOLDER (the repository's pin,
 // else the fallback), or stops with exit 2 naming the file to fix. try asks that same program before every simulation
 // and runs the binary it names and no other. statechart runs $JAVA from a temporary folder, so JAVA must be absolute.
-export class EngineRefused extends Error {}
-function everystateCommand(folder: string): { file: string; args: string[]; via: string } {
+class EngineRefused extends Error {}
+function everystateCommand(folder: string): { file: string; via: string } {
   const { JAVA, TLA2TOOLS } = process.env;
   if (!JAVA || !TLA2TOOLS) throw new EngineRefused("try: JAVA and TLA2TOOLS must both be set (JAVA=" + JSON.stringify(JAVA ?? "") + ", TLA2TOOLS=" + JSON.stringify(TLA2TOOLS ?? "") + "): statechart runs $JAVA with TLA2TOOLS and refuses without them, so try refuses too");
   if (!path.isAbsolute(JAVA)) throw new EngineRefused("try: JAVA must be an absolute path, got " + JSON.stringify(JAVA) + ": statechart runs it from another folder, where it can name another program");
@@ -61,7 +59,7 @@ function everystateCommand(folder: string): { file: string; args: string[]; via:
   const v = spawnSync(file, ["--version"], { encoding: "utf8" });
   const version = /^everystate \S+/.exec(v.stdout ?? "")?.[0];
   if (v.status !== 0 || !version) throw new EngineRefused("try: " + file + " --version gave no everystate version (exit " + (v.status ?? v.signal) + "): " + ((v.stderr ?? "") + (v.stdout ?? "")).trim());
-  return { file, args: [], via: version + " at " + file + " (picked by " + JAVA + ")" };
+  return { file, via: version + " at " + file + " (picked by " + JAVA + ")" };
 }
 
 // One Pele version for the tool, PELE_VERSION. It is installed once into a cache folder outside any
@@ -94,14 +92,13 @@ export function gitListFiles(root: string, commit: string, area: string): string
 export const realTools: Tools = {
   listFiles: gitListFiles,
   statechart: (spec, config, view, out) => {
-    const SIBLING = sibling();
     const script = path.join(SIBLING, "scripts", "statechart");
     if (!fs.existsSync(script)) throw new Error("no statechart skill at " + SIBLING + "; install the statechart skill beside this skill (in " + path.dirname(SIBLING) + ")");
     return sh(script, [spec, "--config", config, "--view", view, "--out", out], { cwd: path.dirname(spec) });
   },
   simulate: async (spec, config, o) => {
     const cmd = everystateCommand(path.dirname(path.resolve(spec)));
-    const r = await sh(cmd.file, [...cmd.args, "-config", config, "-simulate", "num=" + o.runs, "-seed", String(o.seed), "-depth", "100", ...(o.deadlock ? [] : ["-deadlock"]), "-json", spec], { cwd: path.dirname(spec) });
+    const r = await sh(cmd.file, ["-config", config, "-simulate", "num=" + o.runs, "-seed", String(o.seed), "-depth", "100", ...(o.deadlock ? [] : ["-deadlock"]), "-json", spec], { cwd: path.dirname(spec) });
     return { ...r, via: cmd.via };
   },
   renderMermaid: async (mermaid) => {
