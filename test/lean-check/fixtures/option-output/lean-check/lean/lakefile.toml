@@ -1,0 +1,9 @@
+name = "checks"
+defaultTargets = ["Checks", "half-model"]
+
+[[lean_lib]]
+name = "Checks"
+
+[[lean_exe]]
+name = "half-model"
+root = "Checks.Half.Main"

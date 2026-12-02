@@ -1,0 +1,39 @@
+{
+  "format": "lean-check",
+  "version": 1,
+  "targets": {
+    "half": {
+      "rule": "Half of a non-negative amount, and no amount for a negative one.",
+      "source": {
+        "file": "src/half.ts",
+        "from": 2,
+        "to": 3
+      },
+      "spec": "lean-check/lean/Checks/Half/Spec.lean",
+      "model": {
+        "function": "Checks.Half.half",
+        "runner": "half-model",
+        "wrongModule": "Checks.Half.Wrong"
+      },
+      "generator": [
+        "node",
+        "lean-check/half/gen.mjs"
+      ],
+      "real": [
+        "node",
+        "lean-check/half/real.ts"
+      ],
+      "wrong": {
+        "no-guard": {
+          "real": [
+            "node",
+            "lean-check/half/real.ts",
+            "no-guard"
+          ],
+          "lean": "Checks.Half.Wrong.noGuard"
+        }
+      },
+      "approved": {}
+    }
+  }
+}

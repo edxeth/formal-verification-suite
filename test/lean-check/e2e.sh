@@ -202,5 +202,20 @@ case_ lake-ns-helper "claim discount_le_cap changed after approval" '
   perl -0pi -e "s/def limit \(c : Int\) : Int := c\n/def limit (c : Int) : Int := c + 1000\n/" lean-check/lean/Lake/Extra/Limit.lean
   grep -q "c + 1000" lean-check/lean/Lake/Extra/Limit.lean'
 drain
+
+# Fork regression (brutalist trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
+# runner JSON check. Before the fix, Inspect named the structure itself as a hand-written JSON instance.
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" option-output "* ]]; then
+  cp -R "$repo/test/lean-check/fixtures/option-output" "$work/option-output"
+  (
+    cd "$work/option-output"
+    "$tool" pin half >/dev/null && "$tool" runner half >/dev/null
+    (cd lean-check/lean && lake build >/dev/null)
+    "$tool" approve half half_not_negative --by Owner >/dev/null
+    out=$("$tool" check 2>&1) || { printf '%s\n' "$out" >&2; echo "FAIL option-output: check on a model with an Option output" >&2; exit 1; }
+    grep -q "check: everything holds" <<<"$out"
+  ) || failed=1
+  [ "$failed" -eq 0 ] && echo "ok option-output (exit 0)"
+fi
 [ "$failed" -eq 0 ] || { echo FAIL >&2; exit 1; }
 echo PASS

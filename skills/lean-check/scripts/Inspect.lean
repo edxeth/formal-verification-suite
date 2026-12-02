@@ -208,6 +208,8 @@ partial def checkJson (env : Environment) (tc : NameSet) (insts : Array Expr) : 
     if done.contains c then continue
     done := done.insert c
     let some ci := env.find? c | continue
+    -- Fork: a type or a constructor that an instance names (`Option Amount` names `Amount`) is not an instance.
+    if ci.isInductive || ci.isCtor then continue
     let some (cls, x) := jsonInstTarget ci.type
       | found := found.push s!"{c} is part of the runner's JSON decoding or encoding and is not a derived FromJson or ToJson instance"; continue
     let .const t _ := x.getAppFn
