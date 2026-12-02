@@ -13,6 +13,8 @@ Tie one small pure function to a Lean model and a few proved claims, so that the
 
 Pick a function when a wrong result would be expensive, tests would likely miss the case that breaks it, its rule fits one sentence, and it is small enough to model exactly. Those cases cluster at boundaries: a cap and one past it, rounding at half a step, bytes against characters, an empty input, a permission combined with another. Good targets: money and ledger arithmetic, permission checks (a combined permission never exceeds either part), size caps and truncation, quotas, and parsers or encoders of untrusted input. A promise about the order of events, retries or several actors is a model-checking question: use `/create-formal-verification-skill` for it, not this skill.
 
+A full `check` reviews every proof again, while `lean-check drift` only compares the pinned source. Run `check` once per change set, before you hand off, when `drift` reports a change or the change touched `lean-check/` or a file the model copies.
+
 **Never run `approve` on your own.** Run it only after the owner said yes to that exact statement. In a session without the owner, do steps 1 to 8 with the claims awaiting approval, and end your report with each claim's sentence for the owner to accept or reject.
 
 ## Before you start
@@ -35,9 +37,9 @@ Pick a function when a wrong result would be expensive, tests would likely miss 
    - `T_rejects`: `¬` followed by `T`'s whole statement, with the model function replaced by the Lean function of one `wrong` entry.
 
    `check` prints the expected statement when a companion differs. A claim that no wrong version breaks is too weak: go back to step 4. Done when both companions build.
-6. **Prove.** Replace each `sorry`. Keep every approved statement as it is, add no axiom, and use `decide`, `omega` or `simp` for concrete cases; `native_decide` stays out of every claim and companion. A stuck proof whose goal points at a bad input becomes a finding only after the real, unchanged code shows the same wrong output on that input, through the real runner; otherwise the model is wrong: back to step 2.
+6. **Prove.** Replace each `sorry`. Put helper lemmas in a module of their own (for example `Lemmas.lean` beside the spec, imported by it): every theorem of the spec module counts as a claim or a companion. Keep every approved statement as it is, add no axiom, and use `decide`, `omega` or `simp` for concrete cases; `native_decide` stays out of every claim and companion. A stuck proof whose goal points at a bad input becomes a finding only after the real, unchanged code shows the same wrong output on that input, through the real runner; otherwise the model is wrong: back to step 2.
 7. **Audit.** Run `lean-check audit TARGET`. It runs statechart's Lean mode on every theorem declared in the spec module, `private` and `_`-named ones too, and keeps `lemmas.mmd`, `proof.mmd` and `report.md` under `lean-check/audit/TARGET/<theorem>/`. Done when every verdict is clean.
-8. **Leave the check.** Run `lean-check check` until it exits 0, and add this line to the project's `AGENTS.md`: `Before you change a file named in lean-check/manifest.json, run <skills>/lean-check/scripts/lean-check check from the project root; on drift, update the model and redo the lean-check steps.` (with the real path to the skill).
+8. **Leave the check.** Run `lean-check check` until it exits 0, and add this line to the project's `AGENTS.md`, naming the pinned source file and every file whose code or constants the model copies: `After you change FILES or lean-check/, run <skills>/lean-check/scripts/lean-check check from the project root; on drift or a difference, update the model and redo the lean-check steps.` (with the real path to the skill).
 
 ## Exit codes
 
