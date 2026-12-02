@@ -1,12 +1,13 @@
 // lean-check: tie a Lean model and its claims to one pure function of a project. Layout: ../references/layout.md
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   approvalOf, checkManifest, checkSource, checkSources, compareOutputs, type Command, type Difference, duplicateShortNames, exitCode, generateRunner,
-  hashLines, isLeanVersion, leanExe, type Manifest, moduleOfPath, type Outcome, outputLines, pathOfModule, SetupError, shortName,
+  hashLines, isLeanVersion, leanExe, type Manifest, moduleOfPath, type Outcome, outputLines, pathOfModule, SetupError, sha256, shortName,
   statementHash, type Target,
 } from "./core.ts";
 
@@ -262,11 +263,84 @@ function factItems(name: string, t: Target, f: Facts): Item[] {
 
 // ---- audit
 
+type Verdict = { verdict: "clean" | "finding" | "error"; detail: string };
+/** The item of a clean verdict or a finding, made by statechart now or reused. */
+const auditItem = (name: string, s: string, v: { verdict: "clean" | "finding"; detail: string }): Item =>
+  v.verdict === "clean" ? ok(`audit ${s}: clean`)
+    : finding(`${name}: audit of ${s} is not clean: ${v.detail || "see report.md"} (lean-check/audit/${name}/${s}/report.md)`);
+
+/** SHA-256 over every file below dir (relative path and content, in sorted order), skipping the named folders. */
+function treeHash(dir: string, skip: string[]): string {
+  const parts: string[] = [];
+  const walk = (rel: string) => {
+    const entries = fsDo("list files for the audit key", join(dir, rel), () => fs.readdirSync(join(dir, rel), { withFileTypes: true }));
+    for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { if (!skip.includes(r)) walk(r); }
+      else parts.push(`${r}\0${fsDo("hash file for the audit key", join(dir, r), () => createHash("sha256").update(fs.readFileSync(join(dir, r))).digest("hex"))}`);
+    }
+  };
+  walk("");
+  return sha256(parts.join("\n"));
+}
+
+/**
+ * The key of everything an audit verdict depends on. The spec module and all it imports enter through the depHash of
+ * the module's Lake trace: Lake writes it on every build and mixes in the source, every import's artifacts, the options
+ * and the Lean commit, so lean-check need not hash sources (and their imports) itself. The rest: the toolchain
+ * statechart would pick, statechart's scripts (its tests aside) and lean-check's own scripts, which hold the audit code.
+ */
+function auditKey(t: Target): string {
+  const spec = specModule(t);
+  const olean = run(["lake", "query", `${spec}:olean`], `audit key: lake query ${spec}:olean`, "", leanDir).trim();
+  if (!olean.endsWith(".olean")) throw new SetupError(`audit key: lake query ${spec}:olean printed ${JSON.stringify(olean.slice(0, 200))}, not an .olean path`);
+  const tracePath = `${olean.slice(0, -".olean".length)}.trace`;
+  let depHash: unknown;
+  try {
+    depHash = JSON.parse(readText("read Lake trace", tracePath)).depHash;
+  } catch (e) {
+    if (e instanceof SetupError) throw e;
+    throw new SetupError(`audit key: ${tracePath} is not JSON: ${(e as Error).message}`);
+  }
+  if (typeof depHash !== "string" || depHash === "") throw new SetupError(`audit key: ${tracePath} has no depHash`);
+  const version = (tool: string) => run([tool, "--version"], `audit key: ${tool} --version`).trim();
+  return sha256(JSON.stringify({
+    format: "lean-check-audit-key", version: 1, spec: t.spec, depHash, lean: version("lean"), lake: version("lake"),
+    leanSysroot: process.env.LEAN_SYSROOT ?? null, statechart: treeHash(dirname(statechart), ["test"]), leanCheck: treeHash(here, []),
+  }));
+}
+
+/** The stored verdicts when they were made under this key for exactly these theorems, all clean or finding, reports kept. */
+function reusable(outDir: string, key: string, theorems: string[]): Record<string, { verdict: "clean" | "finding"; detail: string }> | undefined {
+  const file = join(outDir, "verdicts.json");
+  if (!fs.existsSync(file)) return undefined;
+  let stored: { format?: unknown; key?: unknown; theorems?: Record<string, Verdict> };
+  try { stored = JSON.parse(readText("read verdicts", file)); } catch (e) { if (e instanceof SetupError) throw e; return undefined; }
+  if (stored.format !== "lean-check-audit" || stored.key !== key || !stored.theorems || typeof stored.theorems !== "object") return undefined;
+  const names = Object.keys(stored.theorems);
+  if (new Set(theorems).size !== theorems.length || names.length !== theorems.length || !theorems.every((s) => Object.hasOwn(stored.theorems ?? {}, s))) return undefined;
+  for (const s of theorems) {
+    const v = stored.theorems[s];
+    if (!v || (v.verdict !== "clean" && v.verdict !== "finding") || typeof v.detail !== "string") return undefined;
+    if (!fs.existsSync(join(outDir, s, "report.md"))) return undefined;
+  }
+  // SAFETY: the loop above checked that every theorem's verdict is clean or finding with a string detail.
+  return stored.theorems as Record<string, { verdict: "clean" | "finding"; detail: string }>;
+}
+
+/**
+ * Runs statechart once per theorem of the spec module, unless the verdicts stored under the same audit key cover
+ * exactly the current theorems: then they are reused (a finding stays a finding) and the owner's files are kept.
+ */
 function audit(name: string, t: Target, f: Facts): Item[] {
   if (!fs.existsSync(statechart)) throw new SetupError(`audit: statechart not found at ${statechart}`);
   const outDir = join(root, "lean-check", "audit", name);
+  const key = auditKey(t);
+  const names = f.theorems.map((th) => shortName(th.name));
+  const kept = reusable(outDir, key, names);
+  if (kept) return [ok(`audit: unchanged since ${key.slice(0, 12)}, ${names.length} verdicts reused`), ...names.map((s) => auditItem(name, s, kept[s]))];
   fsDo("clear audit folder", outDir, () => { fs.rmSync(outDir, { recursive: true, force: true }); fs.mkdirSync(outDir, { recursive: true }); });
-  const verdicts: Record<string, { verdict: string; detail: string }> = {};
+  const verdicts: Record<string, Verdict> = {};
   const items: Item[] = [];
   for (const th of f.theorems) {
     const s = shortName(th.name);
@@ -281,12 +355,10 @@ function audit(name: string, t: Target, f: Facts): Item[] {
       const report = fs.existsSync(join(tmp, "report.md")) ? readText("read report", join(tmp, "report.md")) : "";
       // statechart's report.md: a "# theorem" heading, then the verdict sentence.
       const verdictLine = report.split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith("#")) ?? "";
-      if (res.status === 0) {
-        verdicts[s] = { verdict: "clean", detail: verdictLine };
-        items.push(ok(`audit ${s}: clean`));
-      } else if (res.status === 1) {
-        verdicts[s] = { verdict: "finding", detail: verdictLine };
-        items.push(finding(`${name}: audit of ${s} is not clean: ${verdictLine || "see report.md"} (lean-check/audit/${name}/${s}/report.md)`));
+      if (res.status === 0 || res.status === 1) {
+        const v = { verdict: res.status === 0 ? "clean" as const : "finding" as const, detail: verdictLine };
+        verdicts[s] = v;
+        items.push(auditItem(name, s, v));
       } else {
         const detail = (res.error?.message ?? (res.stderr || res.stdout)).trim().split("\n").slice(-10).join("\n");
         verdicts[s] = { verdict: "error", detail };
@@ -296,7 +368,7 @@ function audit(name: string, t: Target, f: Facts): Item[] {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }
-  writeText("write verdicts", join(outDir, "verdicts.json"), `${JSON.stringify({ format: "lean-check-audit", version: 1, theorems: verdicts }, null, 2)}\n`);
+  writeText("write verdicts", join(outDir, "verdicts.json"), `${JSON.stringify({ format: "lean-check-audit", version: 1, key, theorems: verdicts }, null, 2)}\n`);
   return items;
 }
 
