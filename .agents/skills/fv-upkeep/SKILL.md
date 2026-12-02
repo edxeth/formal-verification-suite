@@ -25,7 +25,7 @@ Compare upstream with `baseCommit` and merge the upstream change three ways into
 
 ## create-formal-verification-skill
 
-Compare upstream with `baseCommit` and merge the upstream change three ways into the fork. Hold on a conflict, on an upstream change to the paragraph that this fork's section builds on (under "Let the question choose the tool") or to the `/statechart` paragraph, or when upstream starts naming a checker, Java or a tool install. Done when the merged file keeps the section "A TLA+ model is checked with everystate" unchanged.
+Compare upstream with `baseCommit` and merge the upstream change three ways into the fork. Hold on a conflict, on an upstream change to the paragraph that this fork's section builds on (under "Let the question choose the tool") or to the paragraph about statechart, or when upstream starts naming a checker, Java or a tool install. Done when the merged file keeps the section "A TLA+ model is checked with everystate" unchanged.
 
 ## lean-check
 
