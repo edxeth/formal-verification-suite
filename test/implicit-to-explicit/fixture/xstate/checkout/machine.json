@@ -1,0 +1,103 @@
+{
+  "id": "checkout",
+  "name": "Checkout",
+  "loss": "A customer gets a parcel that nobody paid for.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the checkout's payment and delivery",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the checkout page",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "open",
+      "name": "Open",
+      "kind": "start",
+      "means": "Nothing is paid or shipped yet.",
+      "stored": "payment unpaid, delivery packing"
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "kind": "end",
+      "means": "Paid and shipped.",
+      "stored": "payment paid, delivery shipped"
+    }
+  ],
+  "events": [
+    {
+      "id": "pay",
+      "name": "the customer pays",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "pay-failed",
+      "name": "a payment fails",
+      "by": "webhook",
+      "creates": false
+    },
+    {
+      "id": "ship",
+      "name": "the shop ships",
+      "by": "worker",
+      "creates": false
+    }
+  ],
+  "cells": [],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/checkout/Checkout.tla",
+    "view": "docs/state-machines/checkout/view.mjs",
+    "bounds": "One checkout.",
+    "leavesOut": "Refunds.",
+    "chartStates": [],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "Every value stays in its range."
+      },
+      {
+        "id": "ShipsOnlyPaid",
+        "kind": "rule",
+        "says": "The shop ships only a paid checkout."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          },
+          {
+            "rule": "ShipsOnlyPaid",
+            "expect": "holds"
+          }
+        ]
+      }
+    ]
+  }
+}
