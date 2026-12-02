@@ -1,0 +1,378 @@
+{
+  "id": "deletion",
+  "name": "Post deletion",
+  "loss": "A post that X refused to delete is reported as deleted.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the status of the post in the run's list",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the delete run",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "selected",
+      "name": "chosen",
+      "kind": "start",
+      "means": "Named by the user, not looked up yet.",
+      "stored": "no status yet"
+    },
+    {
+      "id": "planned",
+      "name": "on the list",
+      "kind": "normal",
+      "means": "The user's own post, to be deleted when the run is real.",
+      "stored": "planned"
+    },
+    {
+      "id": "failed",
+      "name": "failed",
+      "kind": "end",
+      "means": "The post could not be handled.",
+      "stored": "failed"
+    },
+    {
+      "id": "done",
+      "name": "deleted",
+      "kind": "end",
+      "means": "X accepted the deletion.",
+      "stored": "done"
+    }
+  ],
+  "events": [
+    {
+      "id": "confirm",
+      "name": "the user asks for a real run",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "found-own",
+      "name": "the post turns out to be the user's own",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "look-up-fails",
+      "name": "the post cannot be used",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "x-accepts",
+      "name": "X accepts the deletion",
+      "by": "other code",
+      "creates": false
+    },
+    {
+      "id": "x-refuses",
+      "name": "X refuses the deletion",
+      "by": "other code",
+      "creates": false
+    }
+  ],
+  "cells": [
+    {
+      "state": "selected",
+      "event": "confirm",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "selected",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "selected",
+      "event": "found-own",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "planned",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "selected",
+      "event": "look-up-fails",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "failed",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "selected",
+      "event": "x-accepts",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "selected",
+      "event": "x-refuses",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "planned",
+      "event": "confirm",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "planned",
+      "event": "found-own",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "planned",
+      "event": "look-up-fails",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "planned",
+      "event": "x-accepts",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "done",
+          "when": "the run is real",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "planned",
+      "event": "x-refuses",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "failed",
+          "when": "the run is real",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "confirm",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "found-own",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "look-up-fails",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "x-accepts",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "x-refuses",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "done",
+      "event": "confirm",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "done",
+      "event": "found-own",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "done",
+      "event": "look-up-fails",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "done",
+      "event": "x-accepts",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "done",
+      "event": "x-refuses",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    }
+  ],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/deletion/Deletion.tla",
+    "view": "docs/state-machines/deletion/view.mjs",
+    "bounds": "One post in one run, after at most one dry run.",
+    "leavesOut": "Other posts of the run.",
+    "chartStates": [
+      {
+        "label": "chosen",
+        "state": "selected"
+      },
+      {
+        "label": "on the list",
+        "state": "planned"
+      },
+      {
+        "label": "failed",
+        "state": "failed"
+      },
+      {
+        "label": "deleted",
+        "state": "done"
+      }
+    ],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "The machine is always in one of its states."
+      },
+      {
+        "id": "CannotHappen",
+        "kind": "type",
+        "says": "An event that cannot happen in a state never happens there."
+      },
+      {
+        "id": "ListedBeforeDeleted",
+        "kind": "rule",
+        "says": "A post that a real run deletes after a dry run was listed by that dry run."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          },
+          {
+            "rule": "CannotHappen",
+            "expect": "holds"
+          },
+          {
+            "rule": "ListedBeforeDeleted",
+            "expect": "breaks"
+          }
+        ]
+      }
+    ]
+  }
+}

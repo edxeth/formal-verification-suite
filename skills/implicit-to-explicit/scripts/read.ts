@@ -29,10 +29,20 @@ const n = (x: unknown) => (Array.isArray(x) ? x.length : 0);
 // compact text of a part: its scalar fields on one line each, and the size of each list
 export function partText(kind: string, v: J): string {
   const o = [kind + ":"];
+  // a value on one line: a list of rules with their expect or verdict in full, another list as its count
+  const one = (x: unknown): string => {
+    if (x === null || typeof x !== "object") return typeof x === "string" ? x.replace(/[\r\n]+/g, " ") : show(x);
+    if (!Array.isArray(x)) return Object.keys(x).join(", ");
+    if (x.every((y) => typeof y === "string")) return x.join(", ");
+    if (x.length && x.every((y) => y && typeof y === "object" && typeof y.rule === "string")) return x.map((y) => y.rule + " " + (y.verdict ?? y.expect)).join(", ");
+    return x.length + " entries";
+  };
   for (const [k, x] of Object.entries(v)) {
-    if (x === null || typeof x !== "object") o.push("  " + k + ": " + (typeof x === "string" ? x.replace(/[\r\n]+/g, " ") : show(x)));
-    else if (Array.isArray(x)) o.push("  " + k + ": " + (x.every((y) => typeof y === "string") ? x.join(", ") : x.length + " entries"));
-    else o.push("  " + k + ": " + Object.keys(x).join(", "));
+    // checked, a run's result, shows its own fields one level down
+    if (k === "checked" && x && typeof x === "object" && !Array.isArray(x)) {
+      o.push("  checked:");
+      for (const [ck, cx] of Object.entries(x)) o.push("    " + ck + ": " + one(cx));
+    } else o.push("  " + k + ": " + one(x));
   }
   return o.join("\n") + "\n";
 }

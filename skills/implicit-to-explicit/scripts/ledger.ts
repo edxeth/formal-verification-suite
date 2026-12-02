@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildPage, machineMap, machineMermaid, parseStatechart, plainLegend, renderReport, splitStep, type PeleGraph } from "./build.ts";
 import { PELE_OPTIONS, PELE_VERSION, withColors } from "./render.ts";
-import { applyAnswer, changesSince, classify, outline, outlineFastCheck } from "./agent.ts";
+import { applyAnswer, changesSince, classify, outline, outlineFastCheck, type Runner } from "./agent.ts";
 import { merge, moduleName, scaffold } from "./scaffold.ts";
 import { mergeLedgers, partOf } from "./merge.ts";
 import { conformCmd } from "./conform.ts";
@@ -329,6 +329,7 @@ async function runs(l: Loaded, tools: Tools, io: Io, only: string | null): Promi
           pathSteps.push({ step: split.step, label: split.label, state: labels.get(split.label) });
         });
         const checked: J = { engine: parsed.engine, states: parsed.states, verdicts };
+        io.out(where + ": " + verdicts.map((v: J) => v.rule + " " + v.verdict).join(", ") + ", " + parsed.states + " states\n");
         if (parsed.stopped) checked.stopped = true;
         if (verdicts.some((v: J) => v.verdict === "breaks")) {
           checked.path = pathSteps;
@@ -578,10 +579,24 @@ async function tryCmd(l: Loaded, tools: Tools, io: Io, only: string | null, runs
   return status;
 }
 
+// The test runner of the project at root, from its package.json: the one outline --fast-check imports test from.
+export function testRunner(root: string): Runner {
+  let pkg: J;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  } catch {
+    return "node";
+  }
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  if (deps.vitest) return "vitest";
+  if (deps.jest) return "jest";
+  return /\bbun test\b/.test(String(pkg.scripts?.test ?? "")) ? "bun" : "node";
+}
+
 function outlineCmd(l: Loaded, io: Io, ref: string | undefined, fastCheck: boolean): number {
   if (!guard(l, io, "outline")) return 1;
   try {
-    io.out((fastCheck ? outlineFastCheck : outline)(l.ledger, ref ?? ""));
+    io.out(fastCheck ? outlineFastCheck(l.ledger, ref ?? "", testRunner(l.root)) : outline(l.ledger, ref ?? ""));
     return 0;
   } catch (e) {
     io.err((e as Error).message + "\n");
@@ -615,7 +630,7 @@ function initFromCmd(part: string, rest: string[], tools: Tools, io: Io): number
   if (from === null) return fail(["init: --from needs the path of the main ledger"]);
   const stray = rest.filter((x, i) => !x.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
   if (stray.length) return fail(["init: " + stray.map((x) => JSON.stringify(x)).join(", ") + " is neither a flag nor a flag's value; give each machine its own flag: --machine A --machine B"]);
-  const bad = ["--scope", "--project", "--date"].filter((f) => rest.includes(f));
+  const bad = ["--scope", "--project", "--date", "--published"].filter((f) => rest.includes(f));
   if (bad.length) return fail(["init: " + bad.join(", ") + " cannot go with --from; a part takes them from " + from]);
   if (fs.existsSync(part)) return fail(["init: " + part + " exists; init never overwrites a ledger"]);
   const place = partPlace("init", part, from);
@@ -673,6 +688,105 @@ function projectName(root: string): string {
   return path.basename(common) === ".git" ? path.basename(path.dirname(common)) : path.basename(common).replace(/\.git$/, "");
 }
 
+// A sign that a static site publishes the folder dir (inside the repository at root), as a path relative to root, or
+// null: a site's own files in dir or a folder above it, a GitHub Pages file at the root, or mkdocs.yml for docs/.
+const SITE_FILES = ["CNAME", ".nojekyll", "_config.yml", "index.html", "docusaurus.config.js", "docusaurus.config.ts", "docusaurus.config.mjs", ".vitepress", "conf.py"];
+// An index.html beside a package.json is an app's page, not a site's. At the root, a GitHub Pages file publishes every
+// folder (whole: true), and a site generator publishes docs/.
+const ROOT_SITE = ["CNAME", ".nojekyll", "_config.yml"];
+const DOCS_SITE = ["mkdocs.yml", "mkdocs.yaml", "docusaurus.config.js", "docusaurus.config.ts", "docusaurus.config.mjs", ".vitepress"];
+function publishedSign(dir: string, root: string): { sign: string; whole: boolean } | null {
+  const rel = path.relative(root, dir).split(path.sep).filter(Boolean);
+  for (let i = rel.length; i > 0; i--) {
+    const at = path.join(root, ...rel.slice(0, i));
+    const sign = SITE_FILES.find((f) => fs.existsSync(path.join(at, f)) && !(f === "index.html" && fs.existsSync(path.join(at, "package.json"))));
+    if (sign) return { sign: [...rel.slice(0, i), sign].join("/"), whole: false };
+  }
+  const atRoot = ROOT_SITE.find((f) => fs.existsSync(path.join(root, f)));
+  if (atRoot) return { sign: atRoot, whole: true };
+  const gen = rel[0] === "docs" ? DOCS_SITE.find((f) => fs.existsSync(path.join(root, f))) : undefined;
+  return gen ? { sign: gen, whole: false } : null;
+}
+
+// set FILE PATH (VALUE | @FILE | --delete): one part of the ledger replaced, appended or deleted, so that an agent
+// never reads or writes the whole file. PATH is check's path (machines[4].treatment); a list entry may also be named
+// by its id, config or area (machines[order].leads[L1]), and [+] appends. The ledger is written as the tool writes
+// it, and check's findings follow; a bad path or value writes nothing.
+function setCmd(l: Loaded, rest: string[], tools: Tools, io: Io): number {
+  const fail = (why: string) => (io.err("set: " + why + "\nUsage: ledger set FILE PATH (VALUE | @FILE | --delete); VALUE is JSON, so a string is quoted\n"), 1);
+  const [where, raw] = rest;
+  if (!where || where.startsWith("--")) return fail("give the PATH of the part, as check prints it");
+  const del = raw === "--delete";
+  if (raw === undefined) return fail("give the VALUE, @FILE or --delete");
+  const steps: string[] = [];
+  const re = /^(?:\.?([A-Za-z_][A-Za-z0-9_]*)|\[([^[\]]+)\])/;
+  for (let s = where; s.length; ) {
+    const m = re.exec(s);
+    if (!m || (steps.length === 0 && m[2] !== undefined)) return fail("cannot read the PATH " + JSON.stringify(where) + " at " + JSON.stringify(s));
+    steps.push(m[1] ?? "[" + m[2]);
+    s = s.slice(m[0].length);
+  }
+  let value: unknown;
+  if (!del) {
+    let text = raw;
+    if (raw.startsWith("@")) {
+      try {
+        text = fs.readFileSync(raw.slice(1), "utf8");
+      } catch (e) {
+        return fail((e as Error).message);
+      }
+    }
+    try {
+      value = JSON.parse(text);
+    } catch (e) {
+      return fail("the value is not JSON: " + (e as Error).message);
+    }
+  }
+  const doc = JSON.parse(JSON.stringify(l.ledger));
+  let at: any = doc;
+  for (let i = 0; i < steps.length; i++) {
+    const last = i === steps.length - 1;
+    const st = steps[i];
+    const shown = steps.slice(0, i + 1).map((x, k) => (x.startsWith("[") ? x + "]" : (k ? "." : "") + x)).join("");
+    if (typeof at !== "object" || at === null) return fail(shown + ": the part before it is not a list or an object");
+    let key: string | number;
+    if (st.startsWith("[")) {
+      const sel = st.slice(1);
+      if (!Array.isArray(at)) return fail(shown + ": the part before it is not a list");
+      if (sel === "+") {
+        if (!last || del) return fail(shown + ": [+] appends, so it comes last and takes a value");
+        at.push(value);
+        break;
+      }
+      const byId = at.findIndex((x: J) => x && typeof x === "object" && (x.id === sel || x.config === sel || x.area === sel));
+      if (/^\d+$/.test(sel) && byId >= 0 && byId !== Number(sel)) return fail(shown + ": ambiguous: entry " + sel + " and the entry whose id is " + JSON.stringify(sel) + " differ; name that entry as [id=" + sel + "]");
+      // [id=X] names the entry whose id is X, also when X is digits
+      if (sel.startsWith("id=")) key = at.findIndex((x: J) => x && typeof x === "object" && x.id === sel.slice(3));
+      else key = /^\d+$/.test(sel) ? Number(sel) : byId;
+      if (key < 0 || key >= at.length) return fail(shown + ': no "' + sel + '" in this list');
+    } else {
+      if (Array.isArray(at)) return fail(shown + ": the part before it is a list; name an entry as [N] or [id]");
+      key = st;
+      if (key === "__proto__") return fail(shown + ": not a field of the ledger");
+      if (!last && !Object.hasOwn(at, key)) return fail(shown + ": no such field");
+    }
+    if (last) {
+      if (del) {
+        if (Array.isArray(at)) at.splice(key as number, 1);
+        else if (!Object.hasOwn(at, key)) return fail(shown + ": no such field");
+        else delete at[key];
+      } else at[key] = value;
+    } else at = at[key];
+  }
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  fs.writeFileSync(l.file, text);
+  const f = findingsOf(doc, l.root, l.ledgerDir, tools);
+  io.out("set: " + (del ? "deleted " : "wrote ") + where + "; " + f.errors.length + " errors, " + f.open.length + " open\n");
+  for (const e of f.errors.slice(0, 5)) io.out("error (rule " + e.rule + ") " + e.path + ": " + e.message + "\n");
+  if (f.errors.length > 5) io.out("... and " + (f.errors.length - 5) + " more errors: run ledger check\n");
+  return 0;
+}
+
 // The first ledger: schema, project, the scope given, the commit from git, the date given, empty lists. Never overwrites.
 function initCmd(file: string, rest: string[], io: Io): number {
   const abs = path.resolve(file);
@@ -690,6 +804,9 @@ function initCmd(file: string, rest: string[], io: Io): number {
   } catch (e) {
     return io.err("init: " + (e as Error).message + "\n"), 1;
   }
+  // the page beside the ledger is large and holds every finding: it goes into a published folder only on the owner's yes
+  const sign = rest.includes("--published") ? null : publishedSign(path.dirname(abs), root);
+  if (sign) return io.err("init: " + file + " would lie in a folder that a site publishes (" + sign.sign + "), and its report and page with it. Ask the owner: " + (sign.whole ? "the whole repository is published, so pass --published when the owner agrees" : "put the ledger elsewhere (for example design/state-machines.json), or pass --published when the owner agrees") + "\n"), 1;
   const head = spawnSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], { cwd: root, encoding: "utf8" });
   if (head.status !== 0) return io.err("init: the repository at " + root + " has no commit yet; commit the code first\n"), 1;
   const date = opt("--date");
@@ -710,7 +827,7 @@ function initCmd(file: string, rest: string[], io: Io): number {
   return 0;
 }
 
-export const COMMANDS = ["check", "pictures", "runs", "report", "page", "all", "changed", "outline", "answer", "scaffold", "try", "next", "show", "list", "areas", "note", "init", "merge", "conform"];
+export const COMMANDS = ["check", "pictures", "runs", "report", "page", "all", "changed", "outline", "answer", "scaffold", "try", "next", "show", "list", "areas", "note", "init", "merge", "conform", "set"];
 
 export async function main(argv: string[], tools: Tools, io: Io): Promise<number> {
   const [cmd, file, ...rest] = argv;
@@ -720,7 +837,7 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
   const known = COMMANDS;
   if (!known.includes(cmd) || !file) {
     // conform keeps exit 1 for a transition that is not a step of the model
-    io.err("Usage: ledger <" + known.join("|") + "> FILE [--json] [--done] [--machine ID] [--lines]\n       ledger outline FILE MACHINE/LEAD\n       ledger answer FILE QUESTION (--option ID | --text TEXT | --keep)\n       ledger init FILE --scope TEXT [--project NAME] [--date YYYY-MM-DD]\n       ledger init PART --from FILE --machine ID [--machine ID]...\n       ledger merge FILE PART...\n       ledger conform FILE --machine ID --xstate MODULE[#EXPORT]\n");
+    io.err("Usage: ledger <" + known.join("|") + "> FILE [--json] [--done] [--machine ID] [--lines]\n       ledger outline FILE MACHINE/LEAD\n       ledger answer FILE QUESTION (--option ID | --text TEXT | --keep)\n       ledger init FILE --scope TEXT [--project NAME] [--date YYYY-MM-DD] [--published]\n       ledger init PART --from FILE --machine ID [--machine ID]...\n       ledger merge FILE PART...\n       ledger set FILE PATH (VALUE | @FILE | --delete)\n       ledger conform FILE --machine ID --xstate MODULE[#EXPORT]\n");
     return cmd === "conform" ? 2 : 1;
   }
   if (mi >= 0 && (only === undefined || only === null || only.startsWith("--"))) {
@@ -741,6 +858,13 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
     // conform keeps exit 1 for a transition that is not a step of the model
     return cmd === "conform" ? 2 : 1;
   }
+  // a ledger that is not JSON: check lists it as its error; every other command names it and stops
+  const notJson = l.findings.errors.find((e) => e.path === "$" && e.message.startsWith("$: not JSON"));
+  if (notJson && cmd !== "check") {
+    io.err("ledger " + cmd + " " + file + ": " + notJson.message.slice(3) + ". Do not write the ledger whole: change one part with ledger set\n");
+    return cmd === "conform" ? 2 : 1;
+  }
+  if (cmd === "set") return setCmd(l, rest, tools, io);
   if (cmd === "check") {
     printFindings(l.findings, io, flags.has("--json"));
     if (l.findings.errors.length) return 1;
@@ -826,6 +950,9 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
     const code = await main([step, file], tools, io);
     if (code !== 0) return code;
   }
+  // all exits 0 also with open work: the report and the page show it, and the run is not done
+  const open = load(file, tools).findings.open.length;
+  io.out("all: wrote the report and the page; " + (open ? open + " items are still open: ledger check " + file + " --done lists them\n" : "nothing is open\n"));
   return 0;
 }
 

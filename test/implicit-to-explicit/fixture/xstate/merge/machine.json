@@ -1,0 +1,440 @@
+{
+  "id": "merge",
+  "name": "merge",
+  "loss": "A wrong step is taken.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the status",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the code",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "new",
+      "name": "new",
+      "kind": "start",
+      "means": "The state new.",
+      "stored": "new"
+    },
+    {
+      "id": "skipped",
+      "name": "skipped",
+      "kind": "normal",
+      "means": "The state skipped.",
+      "stored": "skipped"
+    },
+    {
+      "id": "ready",
+      "name": "ready",
+      "kind": "normal",
+      "means": "The state ready.",
+      "stored": "ready"
+    },
+    {
+      "id": "finished",
+      "name": "finished",
+      "kind": "end",
+      "means": "The state finished.",
+      "stored": "finished"
+    },
+    {
+      "id": "dropped",
+      "name": "dropped",
+      "kind": "end",
+      "means": "The state dropped.",
+      "stored": "dropped"
+    }
+  ],
+  "events": [
+    {
+      "id": "upload",
+      "name": "the event upload",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "skip",
+      "name": "the event skip",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "join",
+      "name": "the event join",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "finish",
+      "name": "the event finish",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "abandon",
+      "name": "the event abandon",
+      "by": "user action",
+      "creates": false
+    }
+  ],
+  "cells": [
+    {
+      "state": "new",
+      "event": "upload",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "ready",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "new",
+      "event": "skip",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "skipped",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "new",
+      "event": "join",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "new",
+      "event": "finish",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "new",
+      "event": "abandon",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "skipped",
+      "event": "upload",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "skipped",
+      "event": "skip",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "skipped",
+      "event": "join",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "ready",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "skipped",
+      "event": "finish",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "skipped",
+      "event": "abandon",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "ready",
+      "event": "upload",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "ready",
+      "event": "skip",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "ready",
+      "event": "join",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "ready",
+      "event": "finish",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "finished",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "ready",
+      "event": "abandon",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "dropped",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "finished",
+      "event": "upload",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "finished",
+      "event": "skip",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "finished",
+      "event": "join",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "finished",
+      "event": "finish",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "finished",
+      "event": "abandon",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "dropped",
+      "event": "upload",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "dropped",
+      "event": "skip",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "dropped",
+      "event": "join",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "dropped",
+      "event": "finish",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "dropped",
+      "event": "abandon",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    }
+  ],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/merge/Merge.tla",
+    "view": "docs/state-machines/merge/view.mjs",
+    "bounds": "One instance of the machine, with the table's events only.",
+    "leavesOut": "What a table cannot hold: stored values, a second actor, a failure between two writes.",
+    "chartStates": [
+      {
+        "label": "new",
+        "state": "new"
+      },
+      {
+        "label": "skipped",
+        "state": "skipped"
+      },
+      {
+        "label": "ready",
+        "state": "ready"
+      },
+      {
+        "label": "finished",
+        "state": "finished"
+      },
+      {
+        "label": "dropped",
+        "state": "dropped"
+      }
+    ],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "The machine is always in one of its states."
+      },
+      {
+        "id": "CannotHappen",
+        "kind": "type",
+        "says": "An event that cannot happen in a state never happens there."
+      },
+      {
+        "id": "NoDeadlock",
+        "kind": "deadlock",
+        "says": "Every state that is not an end has a way out."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          },
+          {
+            "rule": "CannotHappen",
+            "expect": "holds"
+          },
+          {
+            "rule": "NoDeadlock",
+            "expect": "holds"
+          }
+        ]
+      }
+    ],
+    "notInMachine": [
+      "h"
+    ]
+  }
+}

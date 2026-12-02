@@ -1,0 +1,164 @@
+{
+  "id": "settle",
+  "name": "settle",
+  "loss": "A wrong step is taken.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the status",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the code",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "pending",
+      "name": "pending",
+      "kind": "start",
+      "means": "The state pending.",
+      "stored": "pending"
+    },
+    {
+      "id": "settled",
+      "name": "settled",
+      "kind": "end",
+      "means": "The state settled.",
+      "stored": "settled"
+    }
+  ],
+  "events": [
+    {
+      "id": "pay",
+      "name": "the event pay",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "waive",
+      "name": "the event waive",
+      "by": "user action",
+      "creates": false
+    }
+  ],
+  "cells": [
+    {
+      "state": "pending",
+      "event": "pay",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "settled",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "pending",
+      "event": "waive",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "settled",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "settled",
+      "event": "pay",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "settled",
+      "event": "waive",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    }
+  ],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/settle/Settle.tla",
+    "view": "docs/state-machines/settle/view.mjs",
+    "bounds": "One instance of the machine, with the table's events only.",
+    "leavesOut": "What a table cannot hold: stored values, a second actor, a failure between two writes.",
+    "chartStates": [
+      {
+        "label": "pending",
+        "state": "pending"
+      },
+      {
+        "label": "settled",
+        "state": "settled"
+      }
+    ],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "The machine is always in one of its states."
+      },
+      {
+        "id": "CannotHappen",
+        "kind": "type",
+        "says": "An event that cannot happen in a state never happens there."
+      },
+      {
+        "id": "NoDeadlock",
+        "kind": "deadlock",
+        "says": "Every state that is not an end has a way out."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          },
+          {
+            "rule": "CannotHappen",
+            "expect": "holds"
+          },
+          {
+            "rule": "NoDeadlock",
+            "expect": "holds"
+          }
+        ]
+      }
+    ]
+  }
+}

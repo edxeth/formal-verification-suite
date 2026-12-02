@@ -1,0 +1,194 @@
+{
+  "id": "retry",
+  "name": "retry",
+  "loss": "A wrong step is taken.",
+  "treatment": "modelled",
+  "scores": {
+    "harm": "high",
+    "interleavings": 0,
+    "noMeaning": 0,
+    "modules": 1
+  },
+  "carriers": [
+    {
+      "what": "the status",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "writers": [
+    {
+      "what": "the code",
+      "by": "user action",
+      "at": [
+        "src/orders/order.ts:1-5"
+      ]
+    }
+  ],
+  "states": [
+    {
+      "id": "failed",
+      "name": "failed",
+      "kind": "start",
+      "means": "The state failed.",
+      "stored": "failed"
+    },
+    {
+      "id": "gone",
+      "name": "gone",
+      "kind": "end",
+      "means": "The state gone.",
+      "stored": "gone"
+    }
+  ],
+  "events": [
+    {
+      "id": "retry",
+      "name": "the event retry",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "reset",
+      "name": "the event reset",
+      "by": "user action",
+      "creates": false
+    },
+    {
+      "id": "give-up",
+      "name": "the event give-up",
+      "by": "user action",
+      "creates": false
+    }
+  ],
+  "cells": [
+    {
+      "state": "failed",
+      "event": "retry",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "failed",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "reset",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "failed",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "event": "give-up",
+      "results": [
+        {
+          "outcome": "moves",
+          "to": "gone",
+          "does": "Changes the status.",
+          "at": [
+            "src/orders/order.ts:1-5"
+          ]
+        }
+      ]
+    },
+    {
+      "state": "gone",
+      "event": "retry",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "gone",
+      "event": "reset",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    },
+    {
+      "state": "gone",
+      "event": "give-up",
+      "results": [
+        {
+          "outcome": "cannot happen",
+          "does": "It never arrives here."
+        }
+      ]
+    }
+  ],
+  "kinds": [],
+  "leads": [],
+  "model": {
+    "spec": "docs/state-machines/retry/Retry.tla",
+    "view": "docs/state-machines/retry/view.mjs",
+    "bounds": "One instance of the machine, with the table's events only.",
+    "leavesOut": "What a table cannot hold: stored values, a second actor, a failure between two writes.",
+    "chartStates": [
+      {
+        "label": "failed",
+        "state": "failed"
+      },
+      {
+        "label": "gone",
+        "state": "gone"
+      }
+    ],
+    "rules": [
+      {
+        "id": "TypeOK",
+        "kind": "type",
+        "says": "The machine is always in one of its states."
+      },
+      {
+        "id": "CannotHappen",
+        "kind": "type",
+        "says": "An event that cannot happen in a state never happens there."
+      },
+      {
+        "id": "NoDeadlock",
+        "kind": "deadlock",
+        "says": "Every state that is not an end has a way out."
+      }
+    ],
+    "runs": [
+      {
+        "config": "MC_code.cfg",
+        "kind": "code",
+        "rules": [
+          {
+            "rule": "TypeOK",
+            "expect": "holds"
+          },
+          {
+            "rule": "CannotHappen",
+            "expect": "holds"
+          },
+          {
+            "rule": "NoDeadlock",
+            "expect": "holds"
+          }
+        ]
+      }
+    ]
+  }
+}

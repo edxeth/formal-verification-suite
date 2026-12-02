@@ -16,7 +16,7 @@ export const NEXT: { kind: string; does: string }[] = [
   { kind: "not analysed", does: "Read the code for {message} and write the cell's result: moves, refused, unspecified or cannot happen." },
   { kind: "kind not considered", does: "Look for this kind of state bug in machine {machine} ({message}) and add its kinds entry: the leads, or why none can occur." },
   { kind: "lead without result", does: "Decide lead {lead}: a finding (replay it), cleared (cite the line that stops it), or a question for the owner." },
-  { kind: "run not checked", does: "Run ledger runs {file} --machine {machine}." },
+  { kind: "run not checked", does: "Run ledger runs {file} --machine {machine}. When it gave no result before, its output named the cause (a parse error is in the model): fix that first." },
   { kind: "project check fails", does: "Run the project's own check of machine {machine} again, and fix the code until it passes; when you cannot, report the machine as blocked." },
   { kind: "never seen to fail", does: "For machine {machine}: {message} Add the run (a broken-on-purpose copy of the config, or a reaches run), then run ledger runs {file} --machine {machine}." },
   { kind: "no attempt", does: "For lead {machine}/{lead}: run ledger outline {file} {machine}/{lead} --fast-check (or without it), write the test in the project and record its attempt: a test that shows the behaviour counts as reproduced, also when the owner may decide to keep the behaviour; when the attempt exists and its test does not show the loss yet, make the test assert on the loss and set harmShown." },

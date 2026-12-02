@@ -52,7 +52,7 @@ export const KEYS: Record<string, string[]> = {
   leadCell: ["state", "event"],
   step: ["does", "at"],
   missing: ["does", "at"],
-  model: ["spec", "view", "bounds", "leavesOut", "chartStates", "rules", "runs"],
+  model: ["spec", "view", "bounds", "leavesOut", "notInMachine", "chartStates", "rules", "runs"],
   chartState: ["label", "state", "note", "lead"],
   rule: ["id", "kind", "says"],
   run: ["config", "kind", "differs", "rules", "checked"],
@@ -599,6 +599,12 @@ export function validate(input: unknown, ctx: Context): Findings {
       path(model, "view", q, true);
       str(model, "bounds", q, true);
       str(model, "leavesOut", q, true);
+      // the model's variables that an explicit machine does not hold; conform leaves them out of the comparison
+      const notIn = arr(model, "notInMachine", q, false) ?? [];
+      notIn.forEach((v, i) => {
+        if (typeof v !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(v) || v === "state") err(1, q + ".notInMachine[" + i + "]", "expected a variable of the model other than state, got " + show(v));
+      });
+      unique(notIn.flatMap((v, i) => (typeof v === "string" ? [{ v, p: q + ".notInMachine[" + i + "]" }] : [])), "variable");
       const labels = new Map<string, string | null>();
       const csList = arr(model, "chartStates", q) ?? [];
       csList.forEach((c, i) => {

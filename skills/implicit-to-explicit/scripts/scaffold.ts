@@ -12,12 +12,16 @@ export const camel = (id: string) => id.split("-").map((s) => s.charAt(0).toUppe
 export const moduleName = (id: string) => (/^[0-9]/.test(id) ? "M" : "") + camel(id);
 export const actionName = (eventId: string) => "Ev_" + ident(eventId);
 export const guardName = (eventId: string, stateId: string, k: number) => "When_" + ident(eventId) + "__" + ident(stateId) + "__" + k;
-// a rule id is letters and digits only; a later state whose name would repeat an earlier one gets its index
+// The states a reaches run shows: each end state; with none, the state the table reaches last from the start, so
+// that rule 11 finds a reaches run. A rule id is letters and digits only; a later state whose name would repeat an
+// earlier one gets its index.
 export function reachesRules(m: J): Map<string, string> {
   const out = new Map<string, string>();
   const used = new Set<string>();
+  const hasEnd = m.states.some((s: J) => s.kind === "end");
+  const farthest = hasEnd ? null : [...tableGraph(m).states].slice(1).pop() ?? null;
   m.states.forEach((s: J, i: number) => {
-    if (s.kind !== "end") return;
+    if (hasEnd ? s.kind !== "end" : s.id !== farthest) return;
     let id = "NeverReaches" + camel(s.id).replace(/[^A-Za-z0-9]/g, "");
     if (used.has(id)) id = "NeverReachesState" + i;
     used.add(id);
@@ -127,9 +131,11 @@ export function scaffold(m: J, specName: string): Scaffold {
     t.push(actionName(e.id) + " ==" + (ds.length ? "" : " FALSE"), ...ds, "");
   }
   const endSet = "{" + ends.map((s: J) => tlaString(s.id)).join(", ") + "}";
-  t.push("\\* an end state stays as it is, so that only a state that is not an end can deadlock");
-  t.push("\\* DoneOn is TRUE in every config but MC_break_stuck.cfg, which switches it off to show that a stuck state breaks NoDeadlock");
-  t.push("Done == DoneOn /\\ state \\in " + endSet + " /\\ UNCHANGED state", "");
+  if (ends.length) {
+    t.push("\\* an end state stays as it is, so that only a state that is not an end can deadlock");
+    t.push("\\* DoneOn is TRUE in every config but MC_break_stuck.cfg, which switches it off to show that a stuck state breaks NoDeadlock");
+    t.push("Done == DoneOn /\\ state \\in " + endSet + " /\\ UNCHANGED state", "");
+  } else t.push("\\* the table has no end state, so nothing stays as it is", "Done == FALSE", "");
   t.push("TableNext == " + [...m.events.map((e: J) => actionName(e.id)), "Done"].join(" \\/ "), "");
   // a cell is in the invariant only when every result of it cannot happen: a branch that cannot happen
   // beside a branch that moves depends on a condition the table does not model
@@ -138,11 +144,12 @@ export function scaffold(m: J, specName: string): Scaffold {
   t.push("CannotHappen == " + (never.length ? never.map((c: J) => "~(state = " + tlaString(c.state) + " /\\ ENABLED " + actionName(c.event) + ")").join(" /\\ ") : "TRUE"));
   const reach = reachesRules(m);
   for (const [sid, rid] of reach) t.push(rid + " == state # " + tlaString(sid));
-  const body = "CONSTANTS " + ["DoneOn", ...guards].join(", ") + "\n\n" + t.join("\n") + "\n";
+  const consts = [...(ends.length ? ["DoneOn"] : []), ...guards];
+  const body = (consts.length ? "CONSTANTS " + consts.join(", ") + "\n\n" : "") + t.join("\n") + "\n";
   const head = "---- MODULE " + mod + " ----\n\\* " + oneLine(m.name) + ": the table's part is generated; the rest is yours.\nEXTENDS Naturals\n";
   const tail = "\n\\* Yours: add variables, actions and rules here, and change Init, Next and Spec to use them.\nvars == <<state>>\nInit == TableInit\nNext == TableNext\nSpec == Init /\\ [][Next]_vars\nTypeOK == TableTypeOK\n====\n";
   const cfg = (rules: string[], doneOn = true) =>
-    "CONSTANTS\n" + ["  DoneOn = " + (doneOn ? "TRUE" : "FALSE"), ...guards.map((g) => "  " + g + " = TRUE")].join("\n") + "\n" +
+    (consts.length ? "CONSTANTS\n" + [...(ends.length ? ["  DoneOn = " + (doneOn ? "TRUE" : "FALSE")] : []), ...guards.map((g) => "  " + g + " = TRUE")].join("\n") + "\n" : "") +
     "SPECIFICATION Spec\n" + (rules.length ? "INVARIANTS\n" + rules.map((r) => "  " + r).join("\n") + "\n" : "");
   const files = [
     { name: specName, comment: "\\*", body, head, tail },
@@ -169,7 +176,7 @@ export function scaffold(m: J, specName: string): Scaffold {
     const s = m.states.find((x: J) => x.id === sid);
     const config = "MC_reaches_" + ident(sid) + ".cfg";
     files.push({ name: config, comment: "\\*", body: cfg([rid]), head: "", tail: "" });
-    rules.push({ id: rid, kind: "rule", says: "The machine never reaches the end state " + show(oneLine(s.name)) + "; the checker breaks it to show that it can." });
+    rules.push({ id: rid, kind: "rule", says: "The machine never reaches the " + (s.kind === "end" ? "end " : "") + "state " + show(oneLine(s.name)) + "; the checker breaks it to show that it can." });
     runs.push({ config, kind: "reaches", differs: "Shows that the machine can reach " + oneLine(s.name) + ".", rules: [{ rule: rid, expect: "breaks" }] });
   }
   const labels = labelsOf(m);

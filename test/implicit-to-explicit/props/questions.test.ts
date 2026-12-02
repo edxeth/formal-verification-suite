@@ -141,3 +141,17 @@ test("answer changes only that question's answer; each refusal names its value a
     }
     fs.rmSync(root, { recursive: true });
   }, { testCases: 60 }));
+
+// bird trial problem 2: the skill asks the owner before an ignore list changes; such a question names no lead
+test("a question about the run itself (leads []) is valid, ready for next, and the report says that it has no lead", () =>
+  hegel.test((tc) => {
+    const g = drawLedger(tc, { minMachines: 1 });
+    tc.assume(validate(g.ledger, ctxOf(g)).errors.length === 0);
+    const id = "Q" + (g.ledger.questions.length + 1);
+    g.ledger.questions.push({ id, leads: [], asks: "May the generated files go on the format check's ignore list?", recommended: "Yes", because: "The tool writes them byte for byte.", answer: null });
+    const f = validate(g.ledger, ctxOf(g));
+    if (f.errors.length) throw new Error("refused: " + show(f.errors));
+    if (!ready(g.ledger).includes(id)) throw new Error(id + " not ready: " + show(ready(g.ledger)));
+    const report = renderReport(g.ledger, "docs");
+    if (!report.includes("### " + id + ": May the generated files go on the format check's ignore list?\n\n- Leads: none, a question about the run itself\n")) throw new Error("report:\n" + report.slice(report.indexOf("## Questions")));
+  }));
