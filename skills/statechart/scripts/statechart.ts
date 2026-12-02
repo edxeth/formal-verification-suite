@@ -9,10 +9,12 @@ import { shortName } from "./lean/ir.ts";
 import { messageOf } from "./run.ts";
 
 const USAGE = `Usage: statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
-       statechart FILE.lean THEOREM [--view FILE] [--tactics] [--out DIR]
+       statechart FILE.lean THEOREM... [--view FILE] [--tactics] [--out DIR]
 
 Checks SPEC.tla with TLC and draws its state graph as Mermaid, or elaborates FILE.lean and
-compiles THEOREM's lemma dependency graph and proof tree to Mermaid flowcharts.
+compiles THEOREM's lemma dependency graph and proof tree to Mermaid flowcharts. Several theorems
+share one elaboration of FILE.lean; each gets a folder in DIR named by its position (0, 1, ...),
+and DIR/verdicts.json gives each theorem's exit code.
   --config FILE  TLC config (TLA+ only). Default: SPEC.cfg beside the spec.
   --view FILE    A module supplying plain-English labels, titles, and grouping.
                  TLA+ exports: state(vars), step(action, from, to), group(vars), colors, title.
@@ -22,8 +24,9 @@ compiles THEOREM's lemma dependency graph and proof tree to Mermaid flowcharts.
                  Lean exports: title, lemma(info), group(info), branch(info), caseLabel(tag, info).
   --tactics      Show raw Lean tactic lines inside proof-tree boxes (Lean only).
   --out DIR      Output folder (must be new or empty).
-                 TLA+ default: SPEC-chart. Lean default: <short-theorem>-proof beside FILE.lean.
-Exit code: 0 when every rule holds or the proof is clean, 1 when a rule breaks or the proof has
+                 TLA+ default: SPEC-chart. Lean default: <short-theorem>-proof beside FILE.lean
+                 (required with several theorems).
+Exit code: 0 when every rule holds or every proof is clean, 1 when a rule breaks or a proof has
 an audit finding (sorry, error, open goal, native computation, or non-standard axiom), 2 on
 tool/check error, 130 or 143 on SIGINT or SIGTERM. Only exits 0 and 1 write output.`;
 
@@ -47,7 +50,7 @@ type ParsedCommand =
   | {
       mode: "lean";
       leanFile: string;
-      theorem: string;
+      theorems: string[];
       viewFile: string | undefined;
       tactics: boolean;
       out: string;
@@ -71,15 +74,18 @@ try {
   const isLean = first !== undefined && first.endsWith(".lean");
   if (isLean) {
     if (flags.config !== undefined) throw new Error("--config applies only to TLA+ specs.");
-    if (args.positionals.length !== 2) throw new Error("Give FILE.lean and THEOREM.");
-    const [leanFile, theorem] = args.positionals;
+    if (args.positionals.length < 2) throw new Error("Give FILE.lean and THEOREM.");
+    const [leanFile, ...theorems] = args.positionals;
+    if (theorems.length > 1 && flags.out === undefined)
+      throw new Error("Give --out DIR with several theorems.");
+    if (new Set(theorems).size !== theorems.length) throw new Error("Give each theorem once.");
     const out =
       flags.out ??
-      path.join(path.dirname(leanFile), `${sanitizeDirName(shortName(theorem))}-proof`);
+      path.join(path.dirname(leanFile), `${sanitizeDirName(shortName(theorems[0]))}-proof`);
     command = {
       mode: "lean",
       leanFile,
-      theorem,
+      theorems,
       viewFile: flags.view,
       tactics: flags.tactics === true,
       out,
@@ -162,9 +168,9 @@ try {
             "lean",
             stage,
             command.leanFile,
-            command.theorem,
             command.tactics ? "1" : "0",
-            ...(command.viewFile ? [command.viewFile] : []),
+            command.viewFile ?? "",
+            ...command.theorems,
           ]
         : [
             "tla",
@@ -217,7 +223,9 @@ try {
           { cause: error },
         );
       }
-      process.stdout.write(fs.readFileSync(path.join(dest, "report.md")));
+      if (command.mode === "lean" && command.theorems.length > 1)
+        process.stdout.write(fs.readFileSync(path.join(dest, "verdicts.json")));
+      else process.stdout.write(fs.readFileSync(path.join(dest, "report.md")));
       console.log(`\nWrote ${out}`);
       exitCode = verdict;
     } else exitCode = 2;

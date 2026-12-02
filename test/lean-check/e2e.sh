@@ -9,6 +9,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The per-user verdict store of this run only: no case reuses a verdict from another run.
+export XDG_CACHE_HOME=$work/cache
 tool=$repo/skills/lean-check/scripts/lean-check
 example=$repo/skills/lean-check/references/example
 S=lean-check/lean/Checks/Discount/Spec.lean
@@ -51,7 +53,10 @@ case_() { # case_ NAME PATTERN SETUP [EXIT]: runs SETUP in a copy of the approve
   local name=$1 pattern=$2 setup=$3 want=${4:-1}
   if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then return 0; fi
   cp -R "$work/base" "$work/$name"
+  # Each case gets its own copy of the base project's verdict store: cases run at the same time and must not share one.
+  cp -R "$XDG_CACHE_HOME" "$work/$name.cache"
   (
+    export XDG_CACHE_HOME=$work/$name.cache
     cd "$work/$name"
     eval "$setup"
     code=0
@@ -74,6 +79,23 @@ theorem discount_always_zero (p q c : Int) : discountCents ⟨p, q, c⟩ = 0 := 
 '
 insert_before_rejects() { H=$1 node -e 'const fs=require("fs");const p=process.argv[1];const s=fs.readFileSync(p,"utf8");if(!s.includes("theorem discount_le_cap_rejects"))process.exit(1);fs.writeFileSync(p,s.replace("theorem discount_le_cap_rejects",process.env.H+"\ntheorem discount_le_cap_rejects"))' $S; }
 
+# Audit reuse keys a theorem on the proofs it cites (fable review F1): a spec theorem citing a lemma of a second module,
+# audited clean, then the lemma's proof becomes sorry, must not keep its clean verdict; audit alone exits 1.
+L=lean-check/lean/Checks/Discount/Lemmas.lean
+with_lemma() { # with_lemma rfl|sorry: a lemma module and a spec theorem that cites it
+  printf 'namespace Checks.Discount\ntheorem plainLemma : (3 : Nat) + 3 = 6 := %s\nend Checks.Discount\n' "$1" > $L
+  grep -q 'import Checks.Discount.Lemmas' $S || perl -0pi -e 's/^/import Checks.Discount.Lemmas\n/; s/end Checks.Discount\n/theorem via_lemma_witness : (3 : Nat) + 3 = 6 := plainLemma\n\nend Checks.Discount\n/' $S
+  grep -q via_lemma_witness $S
+}
+audit_exits() { local c=0; "$tool" audit discount >/dev/null 2>&1 || c=$?; [ "$c" -eq "$1" ] || { echo "audit exited $c, wanted $1" >&2; return 1; }; }
+case_ lemma-sorry-after-clean "audit of via_lemma_witness is not clean" \
+  'with_lemma rfl && audit_exits 0 && with_lemma sorry && audit_exits 1'
+# The reverse (F1): a finding recorded while the lemma had sorry goes once the lemma is proved, also in a fresh checkout.
+case_ lemma-proved-after-finding "check: everything holds" \
+  'with_lemma sorry && audit_exits 1 && with_lemma rfl && rm -rf lean-check/audit' 0
+# Theorem names that differ only in characters a folder name cannot hold (fable review F4): audited, each its own.
+case_ similar-names "check: everything holds" \
+  "perl -0pi -e \"s/end Checks.Discount\\n/theorem aux₁_witness : True := trivial\\n\\ntheorem aux₂_witness : (1 : Nat) = 1 := rfl\\n\\ntheorem prime'_witness : True := trivial\\n\\ntheorem prime''_witness : True := trivial\\n\\nend Checks.Discount\\n/\" $S; grep -q \"prime''_witness\" $S" 0
 case_ changed-source "source lines src/discount.ts:4-10 changed since pin" \
   "sed -i.bak 's/raw > capCents ? capCents : raw/raw >= capCents ? capCents : raw/' src/discount.ts"
 # Both claims still hold for this model (they say nothing about the value above the cap): only the comparison sees it.

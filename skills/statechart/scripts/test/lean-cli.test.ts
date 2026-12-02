@@ -109,9 +109,14 @@ test("lean CLI rejects bad arguments, TLA-only flags, and unsupported lean-toolc
     assert.equal(noThm.status, 2);
     assert.match(noThm.stderr, /Give FILE\.lean and THEOREM\.[\s\S]*Usage:/);
 
-    const extraArg = runCli({ args: [leanPath, "a", "b"] });
-    assert.equal(extraArg.status, 2);
-    assert.match(extraArg.stderr, /Give FILE\.lean and THEOREM\./);
+    // Fork: several theorems share one elaboration, into one folder each under --out.
+    const severalNoOut = runCli({ args: [leanPath, "a", "b"] });
+    assert.equal(severalNoOut.status, 2);
+    assert.match(severalNoOut.stderr, /Give --out DIR with several theorems\./);
+
+    const sameTwice = runCli({ args: [leanPath, "a", "a", "--out", path.join(tmp, "o")] });
+    assert.equal(sameTwice.status, 2);
+    assert.match(sameTwice.stderr, /Give each theorem once/);
 
     const withConfig = runCli({ args: [leanPath, "t", "--config", "x.cfg"] });
     assert.equal(withConfig.status, 2);

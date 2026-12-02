@@ -19,7 +19,7 @@ lean-check/
     gen.*                          the generator
     real.*                         the real-code runner (and the wrong versions of the real code)
   audit/<target>/<theorem>/        written by audit: lemmas.mmd, proof.mmd (when the proof has tactic steps), report.md
-  audit/<target>/verdicts.json     written by audit: one verdict per theorem
+  audit/<target>/verdicts.json     written by audit: one verdict and key per theorem
 ```
 
 The lakefile must be `lakefile.toml` (no `lakefile.lean` beside it): the tool reads the runner's `root` from it, and the runner file is `lean-check/lean/<root as a path>.lean`. The tool reads only these keys: in the package `name`, `version`, `defaultTargets`, `buildDir`; in `[[lean_lib]]` `name`, `roots`; in `[[lean_exe]]` `name`, `root`, `exeName`; each value a one-line string (`"…"` or `'…'`), boolean or array of strings. Any other key, table or form stops it with exit 2 and names the line. `srcDir` is refused: it makes lake compile files from another folder than the ones the tool checks. `root`, each entry of `roots`, and the module of the `spec` path are plain dotted names (letters, digits, `_`, `'`, `!`, `?`); a «»-quoted name is refused for the same reason. The tool runs the runner with `lake exe <runner>` in `lean-check/lean`, so lake builds it first and finds it wherever `buildDir` puts it. `<Lib>` and the file names under it are the project's choice; the spec module name comes from the spec path (`lean-check/lean/Checks/Discount/Spec.lean` is `Checks.Discount.Spec`).
@@ -33,7 +33,8 @@ The lakefile must be `lakefile.toml` (no `lakefile.lean` beside it): the tool re
   "targets": {
     "discount": {
       "rule": "The discount is the percent of the price, rounded half up, and never more than the cap.",
-      "source": { "file": "src/discount.ts", "from": 4, "to": 10, "sha256": "<written by pin>" },
+      "source": { "file": "src/discount.ts", "from": 4, "to": 10, "sha256": "<written by pin>",
+                  "also": [{ "file": "src/limits.ts", "from": 2, "to": 2, "sha256": "<written by pin>" }] },
       "spec": "lean-check/lean/Checks/Discount/Spec.lean",
       "model": { "function": "Checks.Discount.discountCents", "runner": "discount-model", "wrongModule": "Checks.Discount.Wrong" },
       "generator": ["node", "lean-check/discount/gen.mjs"],
@@ -50,7 +51,7 @@ The lakefile must be `lakefile.toml` (no `lakefile.lean` beside it): the tool re
 | `format`, `version` | Always `"lean-check"` and `1`. Any other value stops the tool with exit 2. |
 | `targets` | One entry per checked function. The key is the target name: letters, digits, `-` and `_`. |
 | `rule` | The function's rule in one plain sentence. |
-| `source` | The whole function: `file`, `from` and `to` (1-based, inclusive). `sha256` is absent until `pin` writes it. `pin` reads only this field. |
+| `source` | The whole function: `file`, `from` and `to` (1-based, inclusive). `sha256` is absent until `pin` writes it. `also` (optional): ranges of the same shape for code or constants of other files that the model copies; `pin` pins them too and `drift` and `check` report them as copied lines. `pin` and `drift` read only this field. |
 | `spec` | The Lean file that holds the claims and their companions. |
 | `model.function` | Full Lean name of the model function: one argument whose type has `FromJson`, a result whose type has `ToJson`. Every claim must mention it. |
 | `model.runner` | Name of the `lean_exe` that runs the model. Its root file is generated (below); `compare` and `check` run it with `lake exe`. |
@@ -73,9 +74,9 @@ An approval is a record that the agent writes, with `approve --by NAME`, after t
 
 ## What Lean reports
 
-`scripts/Inspect.lean` runs in `lean-check/lean` (`lake env lean --run`) after the tool builds the spec module, the wrong module and the runner. The Lean toolchain is every module whose `.olean` lies under the sysroot's `lib/lean`, whatever its name: a package module named `Lake.*` is walked like any other. Inspect first imports the modules without running any initializer; when a module outside the toolchain declares an `initialize` or `builtin_initialize`, it prints only `initializers` (their names) and stops, since the runner would run that code before `main`. Otherwise it imports them again with initializers on and prints one JSON object (`format` `"lean-check-inspect"`, `version` 3):
+`scripts/Inspect.lean` runs in `lean-check/lean` (`lake env lean --run`) after the tool builds the spec module, the wrong module and the runner. The Lean toolchain is every module whose `.olean` lies under the sysroot's `lib/lean`, whatever its name: a package module named `Lake.*` is walked like any other. Inspect first imports the modules without running any initializer; when a module outside the toolchain declares an `initialize` or `builtin_initialize`, it prints only `initializers` (their names) and stops, since the runner would run that code before `main`. Otherwise it imports them again with initializers on and prints one JSON object (`format` `"lean-check-inspect"`, `version` 4):
 
-- `theorems`: every theorem declared in the spec module, `private` and `_`-named ones included (a private one under the name it was written with), in source order: `name`, `line`, `doc`, `statement` (for a reader), `explicit` (for the hash), `claim` (false for names ending in `_witness` or `_rejects`). Theorems Lean makes itself (equation lemmas, abstracted proofs) have no declaration of their own and are left out.
+- `theorems`: every theorem declared in the spec module, `private` and `_`-named ones included (a private one under the name it was written with), in source order: `name`, `line` and `endLine` (of the declaration), `key` (a 128-bit hash of every constant outside the toolchain that the theorem reaches through types, values, the proofs of the lemmas it cites, `opaque` values and constructors, itself included, each with its kind, flags, universe parameters, type and value), `doc`, `statement` (for a reader), `explicit` (for the hash), `claim` (false for names ending in `_witness` or `_rejects`). Theorems Lean makes itself (equation lemmas, abstracted proofs) have no declaration of their own and are left out.
 - For each claim: `mentionsModel`; `witness` (`needed`, and when needed the `expected` statement, `present`, `matches`); `rejects` (`expected`, `present`, `matches`, and the `wrong` functions it matches).
 - `wrongFunctions`: the manifest's `lean` functions that `model.wrongModule` defines; `wrongMissing`: the others.
 - `axioms`: each theorem of the spec module, as compiled, that depends on an axiom other than `propext`, `Classical.choice` and `Quot.sound` (`sorryAx` among them), with those axioms.
@@ -95,7 +96,9 @@ A companion matches when its elaborated statement is the derived one exactly (bi
 `audit/<target>/verdicts.json`:
 
 ```json
-{ "format": "lean-check-audit", "version": 1, "key": "<audit key>", "theorems": { "discount_le_cap": { "verdict": "clean", "detail": "..." } } }
+{ "format": "lean-check-audit", "version": 2, "theorems": { "discount_le_cap": { "verdict": "clean", "detail": "...", "key": "<audit key>" } } }
 ```
 
-`verdict` is `clean` (statechart exit 0), `finding` (exit 1: `sorry`, a failing step, an open goal, native code or a custom axiom) or `error` (exit 2 or any other failure). `detail` is the verdict line of statechart's `report.md`, or its error output. `key` is the SHA-256 of the spec path, the `depHash` in the spec module's Lake trace (Lake's hash of the module's source, all its imports, options and the Lean commit), `lean --version`, `lake --version`, `LEAN_SYSROOT`, and every file of statechart's `scripts/` (without `test/`) and of lean-check's `scripts/`; `audit` (and so `check`) reuses the stored verdicts without running statechart when the key is the same, the stored theorems are exactly the spec module's theorems, each verdict is `clean` or `finding` (a finding stays a finding) and each `report.md` is still there, and otherwise audits every theorem again.
+`verdict` is `clean` (statechart exit 0), `finding` (exit 1: `sorry`, a failing step, an open goal, native code or a custom axiom) or `error` (exit 2 or any other failure). `detail` is the verdict line of statechart's `report.md`, or its error output. `audit` runs statechart once for all theorems it has to audit, which elaborates the spec once.
+
+A theorem's `key` is the SHA-256 of the spec path, the theorem's name, sentence and lines, Inspect's `key`, the spec file outside every theorem's lines (white space folded), `lean --version`, `lake --version`, `LEAN_SYSROOT`, and every file of statechart's `scripts/` (without `test/`) and of lean-check's `scripts/`. A theorem keeps its verdict and files when `verdicts.json` holds a `clean` or `finding` verdict under its key and its `report.md` is there, or else when the per-user store `${XDG_CACHE_HOME:-~/.cache}/lean-check/audit/<key>/` holds one (a fresh checkout); a finding stays a finding, and an error is never kept. Every other theorem is audited again, and its clean or finding verdict is added to the store, unless a `.lean` file of `lean-check/lean` changed while the check ran: then nothing is kept under a key. Two theorems of the spec with one short name stop the tool with exit 2 (verdicts and folders are keyed by short name). A reused `report.md` or `lemmas.mmd` can cite line numbers, and sentences of the lemmas it draws, that have since changed. The store is the user's own cache, outside the repository and unsigned: a `verdict.json` written by hand there is believed by `audit` (the `axioms` item of `check` is computed afresh each time), and nothing prunes it; delete the folder to start over.
