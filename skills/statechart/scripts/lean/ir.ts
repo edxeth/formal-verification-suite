@@ -1,6 +1,6 @@
 export const FORMAT_VERSION = 1 as const;
 /** The Lean versions the Lean mode runs, newest first; a file with no lean-toolchain may run on any of them. */
-export const SUPPORTED_LEANS = ["v4.36.0", "v4.34.1"] as const;
+export const SUPPORTED_LEANS = ["v4.36.0"] as const;
 /** The newest supported version: the one a mise install fetches for a file with no lean-toolchain. */
 export const SUPPORTED_LEAN = SUPPORTED_LEANS[0];
 export const STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"] as const;

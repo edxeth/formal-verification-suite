@@ -24,7 +24,7 @@ TLA+ mode runs `$JAVA` with `TLA2TOOLS` as the TLC jar. Both must be set, `JAVA`
 
 ### Lean 4 proofs
 
-Run against a `.lean` file pinned to Lean `v4.36.0` or `v4.34.1`, or a standalone `.lean` file with no `lean-toolchain`:
+Run against a `.lean` file pinned to Lean `v4.36.0`, or a standalone `.lean` file with no `lean-toolchain`:
 
 ```sh
 <skill dir>/scripts/statechart FILE.lean THEOREM [--view FILE] [--tactics] [--out DIR]
@@ -35,7 +35,7 @@ Run against a `.lean` file pinned to Lean `v4.36.0` or `v4.34.1`, or a standalon
 - `--view FILE` applies a plain-English view module to `lemmas.mmd` and `proof.mmd`.
 - `--tactics` shows raw Lean tactic lines inside `proof.mmd` boxes.
 - `--config` applies only to TLA+ specs and exits 2 on `.lean` inputs.
-- Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root (where elan reads its `lean-toolchain`), then a pinned `mise` `http:lean` install of the pinned version, or of `v4.36.0` for a file with no `lean-toolchain`. A pinned file's binary must report exactly its pin; for a file with no `lean-toolchain` it must report `v4.36.0` or `v4.34.1`. Any other pin or version exits 2.
+- Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root (where elan reads its `lean-toolchain`), then a pinned `mise` `http:lean` install of the pinned version, or of `v4.36.0` for a file with no `lean-toolchain`. A pinned file's binary must report exactly its pin; for a file with no `lean-toolchain` it must report `v4.36.0`. Any other pin or version exits 2.
 - Runs on a Lake package call `lake setup-file` in place. `lake setup-file` writes the gitignored `.lake/` folder and may create `lake-manifest.json` when the package has none. Copy the Lake package into a temporary folder first so `.lake/` stays out of your checkout.
 
 ## TLA+ workflow

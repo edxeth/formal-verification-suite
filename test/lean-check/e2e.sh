@@ -4,7 +4,7 @@
 # Lean v4.36.0 and the shipped statechart. check exits 0 once the approvals are in; then each break below must give
 # exit 1 with its named finding. The breaks include every attack of the independent review that once passed the gate.
 # The example is built once; each case runs on its own copy of the built project. Prints PASS.
-# Needs elan's lean and lake on PATH with v4.36.0 and v4.34.1 installed (the option-output cases pin each), and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
+# Needs elan's lean and lake on PATH with v4.36.0 installed, and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -201,9 +201,8 @@ drain
 
 # Fork regression (brutalist trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
 # runner JSON check. Before the fix, Inspect named the structure itself as a hand-written JSON instance.
-# Version selection: the same fixture also runs pinned to v4.34.1, the older supported Lean, which elan picks from the
-# fixture's lean-toolchain; statechart's audit then runs on v4.34.1 too.
-for pin in 4.36.0 4.34.1; do
+# The audit must run on the version the fixture's lean-toolchain names, which elan picks.
+for pin in 4.36.0; do
   name=option-output; [ "$pin" = 4.36.0 ] || name=option-output-$pin
   if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then continue; fi
   cp -R "$repo/test/lean-check/fixtures/option-output" "$work/$name"
