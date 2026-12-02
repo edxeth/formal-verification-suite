@@ -76,6 +76,20 @@ describe("statement hash and approval (layout.md)", () => {
     }));
   });
 
+  // Fork (Lean 4.36 upgrade, 2026-12-02): Lean renumbers macro-generated names (x._@.M.123._hygCtx._hyg.11) between
+  // versions; an approval survives that, but not a change in which names are the same.
+  test("renumbered macro-generated names keep the hash; merging two of them changes it", () => {
+    const h = (base: string, mod: number, n: number) => `${base}._@.Checks.M.${mod}._hygCtx._hyg.${n}`;
+    const three = fc.uniqueArray(fc.nat(500), { minLength: 3, maxLength: 3 });
+    fc.assert(fc.property(three, three, fc.nat(99999999), fc.nat(99999999), (a, b, m, k) => {
+      const stmt = (n: number[], mod: number) =>
+        `fun (${h("x", mod, n[0])} : Char) => f ${h("x", mod, n[0])} (${h("head", mod, n[1])} :: ${h("head", mod, n[2])})`;
+      expect(statementHash("s.", stmt(a, m))).toBe(statementHash("s.", stmt(b, k)));
+      const merged = `fun (${h("x", m, a[0])} : Char) => f ${h("x", m, a[0])} (${h("head", m, a[1])} :: ${h("head", m, a[1])})`;
+      expect(statementHash("s.", merged)).not.toBe(statementHash("s.", stmt(a, m)));
+    }));
+  });
+
   test("approval is approved for the recorded hash, changed for another, awaiting for none", () => {
     fc.assert(fc.property(text, text, (sentence, explicit) => {
       const rec = (hash: string) => ({ "N.t": undefined, t: { hash, by: "Owner", date: "2026-12-01" } });
