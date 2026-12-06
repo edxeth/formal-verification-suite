@@ -28,7 +28,7 @@
       "e2e/lean-check.sh"
     ],
     "baseCommit": "d66651e9333803223a506d3c8f5e55b6d398885a",
-    "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/lean-check and test/lean-check."
+    "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/lean-check and test/lean-check. The fork compares output JSON numbers by exact decimal value (parseJson's tagged strings and jsonEqual in scripts/core.ts, the sentence of SKILL.md step 3 that says so, the F15 tests of compareOutputs in test/lean-check/unit.test.ts and their reproductions in test/lean-check/fixtures/exact-json)."
   },
   "implicit-to-explicit": {
     "managedBy": "this repository (fork)",
