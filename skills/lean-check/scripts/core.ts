@@ -55,18 +55,116 @@ export function approvalOf(name: string, sentence: string, explicit: string, app
   return recorded.hash === statementHash(sentence, explicit) ? "approved" : "changed";
 }
 
-/** Structural equality of parsed JSON: object key order does not matter, array order does. */
-export function jsonEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => jsonEqual(x, b[i]));
+/** How many times `ch` repeats at the start, or at the end, of `s`: plain scans, linear on any input. */
+const leading = (s: string, ch: string) => {
+  let n = 0;
+  while (n < s.length && s[n] === ch) n++;
+  return n;
+};
+const trailing = (s: string, ch: string) => {
+  let n = 0;
+  while (n < s.length && s[s.length - 1 - n] === ch) n++;
+  return n;
+};
+
+/** The exponent text `(negative ? "-" : "") + magnitude` plus `delta`, as decimal text ("0" for zero). `magnitude` has no
+leading zeros ("" is zero) and `|delta|` stays below 10^15 (it is bounded by the line length). Only the last 15 digits
+and a run of carries or borrows change, so the cost is linear in the length. */
+function addExponent(negative: boolean, magnitude: string, delta: number): string {
+  const sign = negative ? -1 : 1;
+  if (magnitude.length <= 15) {
+    const sum = sign * Number(magnitude || "0") + delta;
+    return sum === 0 ? "0" : String(sum);
   }
-  if (a && b && typeof a === "object" && typeof b === "object") {
-    const ka = Object.keys(a).sort();
-    const kb = Object.keys(b).sort();
-    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && jsonEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  // |exponent| >= 10^15 > |delta|: the sign stays, the magnitude moves by sign * delta.
+  let high = magnitude.slice(0, -15);
+  let low = Number(magnitude.slice(-15)) + sign * delta;
+  if (low >= 1e15) {
+    low -= 1e15;
+    const nines = trailing(high, "9");
+    const rest = high.slice(0, high.length - nines);
+    high = (rest === "" ? "1" : rest.slice(0, -1) + String(Number(rest.at(-1)) + 1)) + "0".repeat(nines);
+  } else if (low < 0) {
+    low += 1e15;
+    const zeros = trailing(high, "0");
+    const rest = high.slice(0, high.length - zeros);
+    high = rest.slice(0, -1) + String(Number(rest.at(-1)) - 1) + "9".repeat(zeros);
   }
-  return false;
+  const text = high + String(low).padStart(15, "0");
+  return `${negative ? "-" : ""}${text.slice(leading(text, "0"))}`;
+}
+
+/** The exact value of a JSON number token as text: "0", or the sign, the digits without leading or trailing zeros, "e"
+and the exponent of the last digit. Equal values give equal text; a huge exponent costs its length, not its size. */
+function exactNumber(token: string): string {
+  const negative = token[0] === "-";
+  const body = negative ? token.slice(1) : token;
+  const e = body.search(/[eE]/);
+  const mantissa = e < 0 ? body : body.slice(0, e);
+  let exp = e < 0 ? "0" : body.slice(e + 1);
+  const expNegative = exp[0] === "-";
+  if (exp[0] === "-" || exp[0] === "+") exp = exp.slice(1);
+  const dot = mantissa.indexOf(".");
+  const frac = dot < 0 ? "" : mantissa.slice(dot + 1);
+  const all = dot < 0 ? mantissa : mantissa.slice(0, dot) + frac;
+  const zeros = trailing(all, "0");
+  const digits = all.slice(leading(all, "0"), all.length - zeros);
+  if (digits === "") return "0";
+  // The value is digits * 10^(exp - frac.length + trailing zeros removed).
+  return `${negative ? "-" : ""}${digits}e${addExponent(expNegative, exp.slice(leading(exp, "0")), zeros - frac.length)}`;
+}
+
+/** Parsed JSON whose every string, value or key, is tagged: `"s"` and the string, or `"n"` and a number's exact text. */
+export type Json = null | boolean | string | Json[] | { [key: string]: Json };
+
+const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+/** Parses JSON text as JSON.parse does (the same texts refused with its SyntaxError, the last duplicate key wins), keeping
+numbers exact: one scan tags each string token `"s…"` and replaces each number token with `"n<exact text>"`, and
+JSON.parse reads the result. Tags keep a string from equalling a number and make every key an own data property. */
+export function parseJson(text: string): Json {
+  JSON.parse(text);
+  const parts: string[] = [];
+  let last = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      parts.push(text.slice(last, i + 1), "s");
+      last = ++i;
+      while (text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+      i++;
+    } else if (c === "-" || (c >= "0" && c <= "9")) {
+      NUMBER.lastIndex = i;
+      const token = NUMBER.exec(text)![0];
+      parts.push(text.slice(last, i), `"n${exactNumber(token)}"`);
+      i += token.length;
+      last = i;
+    } else i++;
+  }
+  parts.push(text.slice(last));
+  return JSON.parse(parts.join("")) as Json;
+}
+
+/** Structural equality of parsed JSON: object key order does not matter, array order does, numbers compare exactly.
+It walks with its own stack, so any nesting JSON.parse reads compares. */
+export function jsonEqual(a: Json, b: Json): boolean {
+  const todo: [Json, Json][] = [[a, b]];
+  while (todo.length > 0) {
+    const [x, y] = todo.pop()!;
+    if (x === y) continue;
+    if (Array.isArray(x) || Array.isArray(y)) {
+      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i++) todo.push([x[i], y[i]]);
+    } else if (x && y && typeof x === "object" && typeof y === "object") {
+      const kx = Object.keys(x);
+      if (kx.length !== Object.keys(y).length) return false;
+      for (const k of kx) {
+        if (!Object.hasOwn(y, k)) return false;
+        todo.push([x[k], y[k]]);
+      }
+    } else return false;
+  }
+  return true;
 }
 
 /** Splits a command's output into lines; a trailing newline ends the last line rather than starting an empty one. */
@@ -77,11 +175,12 @@ export function outputLines(out: string): string[] {
   return lines;
 }
 
-export function parseLines(lines: string[], who: string): unknown[] {
+export function parseLines(lines: string[], who: string): Json[] {
   return lines.map((line, i) => {
     try {
-      return JSON.parse(line);
-    } catch {
+      return parseJson(line);
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
       throw new SetupError(`${who}: line ${i + 1} is not JSON: ${JSON.stringify(line.slice(0, 200))}`);
     }
   });
