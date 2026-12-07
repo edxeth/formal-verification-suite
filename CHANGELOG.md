@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to this project are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-07
+
+First public release: forks of Lauren Tan's (poteto) pstack skills and of FasalZein's lean-check and implicit-to-explicit, set up so that TLA+ models are checked with everystate instead of Java TLC.
+
+### New Features
+
+- **TLA+ checks without Java**: `bin/everystate-java` runs the everystate version that a repository pins, or the fallback when no repository pins one, and stops with exit 2 rather than silently picking a different engine. `bin/statechart-everystate-check` tests a new everystate against statechart before you adopt it. See [README.md](README.md).
+- **statechart fork**: never installs Java. It stops with exit 2 when `JAVA` or `TLA2TOOLS` is missing. See [skills/statechart/SKILL.md](skills/statechart/SKILL.md).
+- **lean-check fork**: agents use it on their own to prove small money, permission and limit functions in Lean, and it reuses earlier audit results, so a repeat check takes seconds. See [skills/lean-check/SKILL.md](skills/lean-check/SKILL.md).
+- **implicit-to-explicit fork**: finds the hidden state machines in a codebase, and `ledger conform` checks a rewritten XState machine against its TLA+ model. See [skills/implicit-to-explicit/SKILL.md](skills/implicit-to-explicit/SKILL.md).
+
+### Added
+
+- Added the `fv-upkeep` project skill: in a pi session opened in this repository, "do the upkeep" checks for new everystate releases and upstream skill changes, applies the safe ones, tests them and reports. `upstream.json` records the upstream commit each fork is based on.
+- Added an MIT license for this repository, and the upstream MIT notice to `skills/create-formal-verification-skill/`.
+
+#### Pinned everystate for every TLA+ check
+Refs: `2e0558b`, `ee2a4a0`, `437100e`, `28f7207`, `9c5dca2`, `0b2a3fe`, `2bb7680`, `0d88e4b`
+
+Set `JAVA` to `everystate-java` and statechart runs everystate in place of Java TLC. For a spec inside a repository whose `package.json` declares everystate, it runs that installed copy only when the declared version, the installed package and the binary's `--version` agree. Anything else stops with exit 2 and names the file to fix. Outside such a repository it runs `~/.local/share/everystate/everystate`, which is kept off `PATH`.
+
+`everystate-java --which FOLDER` prints which binary a run for that folder would use, by the same rules and refusals. `statechart-everystate-check [BINARY]` passes only when every case of statechart's corpus matches the output recorded from Java TLC.
+
+#### create-formal-verification-skill checks TLA+ with everystate
+Refs: `a2f9897`, `4d6c4b8`, `b4774e6`, `2641cdb`, `ddbaae8`, `6b2a9a1`
+
+The fork adds the section "A TLA+ model is checked with everystate". It covers pinning everystate in the repository, listing every actor and database constraint before modelling, modelling failures and backstops, broken variants that must fail, and tying the model to the code with `everystate conform`.
+
+The generated skill goes to `.agents/skills/<name>/SKILL.md` and runs statechart on the model where the repository keeps it, so the repository's pin applies. It charts only failing configurations and passing ones of at most 500 states.
+
+#### statechart runs repository models in place and never installs Java
+Refs: `3a94fc6`, `6b2a9a1`, `0d88e4b`
+
+In TLA+ mode statechart runs `$JAVA` with `TLA2TOOLS` and exits 2 when either is empty or `JAVA` is not an absolute path. Upstream installs Java and TLC with mise instead. Run a model that a repository keeps where it lives, with `--out` outside the repository: statechart writes nothing beside the spec, and the repository's pinned everystate is used.
+
+#### lean-check proves small functions in Lean
+Refs: `ae180ff`, `c9cd2f3`, `23f6674`, `0d88e4b`, `57caeaf`, `fc1349b`, `3fd30a6`, `b827efa`, `2c1c834`, `bdde128`, `98e0b23`
+
+Agents pick lean-check without being asked for money and ledger arithmetic, permission checks, and caps, quotas, parsers or validators that decide money, access or stored data. A person approves every claim, and an agent never approves one on its own. When the owner agrees, claims can be approved against the project's written intent. Approvals survive Lean upgrades that only renumber generated names. Runner output with derived JSON types is accepted, and JSON numbers are compared by exact decimal value without rounding.
+
+Audits run several theorems in one Lean run, and verdicts are reused per theorem when nothing they depend on changed. A per-user store under `$XDG_CACHE_HOME/lean-check/audit` (default `~/.cache`) lets a fresh checkout reuse them. A reused finding stays a finding.
+
+lean-check and statechart's Lean mode need Lean `v4.36.0`, named in the project's `lean-check/lean/lean-toolchain` and run through elan. Any other version stops with exit 2.
+
+#### implicit-to-explicit runs the pinned engine and checks XState rewrites
+Refs: `2bb7680`, `5384ef8`, `63906d9`
+
+`ledger try` runs the everystate that `"$JAVA" --which` picks for each spec folder, the same engine statechart uses. It refuses with exit 2 when `JAVA` or `TLA2TOOLS` is empty or `JAVA` is relative.
+
+`ledger conform FILE --machine ID --xstate MODULE[#EXPORT]` walks a real XState 5 machine and checks each transition against the TLA+ model with `everystate conform`. It exits 0 when every transition is a step of the model, 1 on the first transition that is not, and 2 with a named refusal for what it cannot check, such as actors, delayed events or a transition the walk never took. [make-explicit.md](skills/implicit-to-explicit/references/make-explicit.md) states what it does not cover.
+
+`ledger set FILE PATH VALUE` edits one part of a ledger. `ledger init` refuses a folder that a site publishes unless you pass `--published`. Every command reports invalid JSON with its line and column.
+
+[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/edxeth/formal-verification-suite/releases/tag/v0.1.0
