@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+#### lean-check and statechart run Lean v4.37.0
+Refs: `db5176d`
+
+lean-check and statechart's Lean mode now accept Lean `v4.37.0` as well as `v4.36.0`. A project picks one in `lean-check/lean/lean-toolchain`, and new projects are told to write `leanprover/lean4:v4.37.0`. A project pinned to one version still stops with exit 2 when it meets the other. Projects on `v4.36.0` keep working unchanged.
+
+On `v4.37.0`, proofs that use `omega` also rest on `Classical.choice`, a standard axiom, so no verdict changes. If a project moves to `v4.37.0` and Lean prints an approved claim differently, the claim shows "changed after approval" and needs approval again.
+
+### Fixed
+
+#### lean-check no longer flags types that derive equality
+Refs: `65cea74`
+
+Fixed a false finding: a model that compared values of an inductive type with 2 or more constructors (derived `DecidableEq` with `=`, or `BEq` with `==`) failed `check` with "T.ctorIdx is implemented_by". Lean generates that `T.ctorIdx` / `T.ctorIdx._impl` pair itself. The audit now accepts it, but only when both match what Lean generates and neither carries another `implemented_by` or an `extern`. Any other `implemented_by` on a `ctorIdx` is still a finding.
+
+#### lean-check audits what `@[csimp]` lemmas make the runner run
+Refs: `75aaea3`
+
+Fixed a false pass: a `@[csimp]` lemma `@f = @g` makes Lean's compiler run `g` where the code says `f`, and the audit ignored such lemmas. So a `g` with `implemented_by` or `extern`, a lemma written as `unsafe` code, or one resting on `sorry` let `check` exit 0 while the runner computed something other than the proved model.
+
+The audit now takes every lemma of that form outside the Lean toolchain, with or without the attribute and also when `local` or `scoped`. It checks its `g` like code the runner reaches, refuses non-standard axioms, and reports an `unsafe` one. It may also report a bad `g` of a lemma nothing uses.
+
 ## [0.1.0] - 2026-12-07
 
 First public release: forks of Lauren Tan's (poteto) pstack skills and of FasalZein's lean-check and implicit-to-explicit, set up so that TLA+ models are checked with everystate instead of Java TLC.
