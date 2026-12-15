@@ -1,11 +1,12 @@
 # Mutual.main
 
-Clean. Closed proof resting on standard axioms at most (Quot.sound, propext).
+Clean. Closed proof resting on standard axioms at most (Classical.choice, Quot.sound, propext).
 
-File: `Mutual.lean` · Module: `Mutual` · Lean: `v4.36.0`
+File: `Mutual.lean` · Module: `Mutual` · Lean: `v4.37.0`
 Lemmas: 3 drawn of 3 · Proof blocks: 1 drawn of 1.
 
 ## Axioms
+- `Classical.choice` (standard)
 - `Quot.sound` (standard)
 - `propext` (standard)
 

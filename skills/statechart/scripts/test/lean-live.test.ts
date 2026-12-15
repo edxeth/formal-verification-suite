@@ -13,6 +13,17 @@ const corpus = path.join(here, "lean-corpus");
 const entryTs = path.join(here, "../statechart.ts");
 const read = (file: string) => fs.readFileSync(file, "utf8");
 const skipLive = !process.env.LEAN_SYSROOT;
+// The version LEAN_SYSROOT holds. The corpus records v4.37.0's output; a case whose output differs on another supported
+// version keeps that version's file in <case>/<version>/ (v4.36.0: the version line, and no Classical.choice under omega).
+const liveVersion = skipLive
+  ? ""
+  : `v${/version (\d+\.\d+\.\d+)/.exec(
+      spawnSync(path.join(process.env.LEAN_SYSROOT ?? "", "bin", "lean"), ["--version"], { encoding: "utf8" }).stdout,
+    )?.[1]}`;
+const recorded = (dir: string, file: string) => {
+  const own = path.join(dir, liveVersion, file);
+  return read(fs.existsSync(own) ? own : path.join(dir, file));
+};
 
 function runLiveCli(file: string, theorem: string, out: string) {
   return spawnSync(process.execPath, [entryTs, file, theorem, "--out", out], {
@@ -25,7 +36,7 @@ for (const name of fs.readdirSync(corpus).sort()) {
   const dir = path.join(corpus, name);
   if (!fs.statSync(dir).isDirectory()) continue;
 
-  test(`live Lean v4.36.0 corpus parity: ${name}`, { skip: skipLive }, () => {
+  test(`live Lean corpus parity: ${name}`, { skip: skipLive }, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `statechart-live-${name}-`));
     try {
       const leanFile = path.join(tmp, `${name}.lean`);
@@ -35,12 +46,12 @@ for (const name of fs.readdirSync(corpus).sort()) {
       const expectedExit = Number(read(path.join(dir, "expected.exit")).trim());
       assert.equal(r.stderr, "");
       assert.equal(r.status, expectedExit);
-      assert.equal(read(path.join(out, "report.md")), read(path.join(dir, "report.md")));
-      assert.equal(read(path.join(out, "lemmas.mmd")), read(path.join(dir, "lemmas.mmd")));
+      assert.equal(read(path.join(out, "report.md")), recorded(dir, "report.md"));
+      assert.equal(read(path.join(out, "lemmas.mmd")), recorded(dir, "lemmas.mmd"));
       const expectedProof = path.join(dir, "proof.mmd");
       if (fs.existsSync(expectedProof)) {
         const proofText = read(path.join(out, "proof.mmd"));
-        assert.equal(proofText, read(expectedProof));
+        assert.equal(proofText, recorded(dir, "proof.mmd"));
         if (expectedExit === 1) {
           assert.match(
             proofText,
@@ -213,13 +224,13 @@ test(
         path.join(baseDir, "lakefile.lean"),
         "import Lake\nopen Lake DSL\npackage basePkg where\n@[default_target]\nlean_lib BaseLib\n",
       );
-      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), "leanprover/lean4:v4.36.0\n");
+      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), `leanprover/lean4:${liveVersion}\n`);
       fs.writeFileSync(path.join(baseDir, "BaseLib.lean"), "theorem baseBad : 1 = 2 := by sorry\n");
       fs.writeFileSync(
         path.join(extDir, "lakefile.lean"),
         'import Lake\nopen Lake DSL\npackage extPkg where\nrequire basePkg from "../base-pkg"\n@[default_target]\nlean_lib ExtLib\n',
       );
-      fs.writeFileSync(path.join(extDir, "lean-toolchain"), "leanprover/lean4:v4.36.0\n");
+      fs.writeFileSync(path.join(extDir, "lean-toolchain"), `leanprover/lean4:${liveVersion}\n`);
       const extFile = path.join(extDir, "ExtLib.lean");
       fs.writeFileSync(extFile, "import BaseLib\ntheorem ext : 1 = 2 := by exact baseBad\n");
 

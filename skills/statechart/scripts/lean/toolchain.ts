@@ -9,6 +9,27 @@ export type LeanRelease = {
 
 // The checksums are the sha256 digests GitHub lists for the release assets.
 export const SUPPORTED_RELEASES: Readonly<Record<string, LeanRelease>> = {
+  "v4.37.0": {
+    version: "v4.37.0",
+    assets: {
+      darwin_aarch64: {
+        filename: "lean-4.37.0-darwin_aarch64.zip",
+        sha256: "22a9cc9e9455c02ffa94cbdc6ba4159a8e947785cb95772b536f84efd7337c1d",
+      },
+      darwin_x86_64: {
+        filename: "lean-4.37.0-darwin.zip",
+        sha256: "98f08a2bbaee6cdc6c35e2987cf3f4621e5aeea1bff0c59b9e73ad5f304c235b",
+      },
+      linux_x86_64: {
+        filename: "lean-4.37.0-linux.zip",
+        sha256: "aba0baaef9b6d0bbf98a512ffc3c00eb0902a1c2ed51abf150a684b6d057f06f",
+      },
+      linux_aarch64: {
+        filename: "lean-4.37.0-linux_aarch64.zip",
+        sha256: "5c81efcac349b67655a1d377f0031e860373e5cd242150b713cff2643603303c",
+      },
+    },
+  },
   "v4.36.0": {
     version: "v4.36.0",
     assets: {

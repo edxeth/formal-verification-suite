@@ -1,6 +1,6 @@
 # ctor-idx
 
-Lean v4.36.0 gives an inductive `T` with 2 or more constructors a `T.ctorIdx` with
+Lean v4.36.0 and v4.37.0 give an inductive `T` with 2 or more constructors a `T.ctorIdx` with
 `@[implemented_by T.ctorIdx._impl]`, and a derived `DecidableEq` or `BEq` reaches it. Before the fork took upstream's
 `generatedCtorIdx` (pi-pstack 41a969c), `check` reported that pair as an implemented_by finding. Read by the
 `ctor-idx-*` cases of `test/lean-check/e2e.sh`: each copies one folder's modules into the example's
@@ -20,7 +20,7 @@ no compared output, so only the audit of the pair can find it.
   the model's value in the kernel is 493827161. Exit 0 before the fix.
 - `impl-extern` (review F1): the same, with `@[extern]` on `Tier.ctorIdx._impl` to an exported function that returns 0.
   Same divergence; exit 0 before the fix.
-- `extern`: the same, with `@[extern]` on `Tier.ctorIdx` itself beside its `implemented_by`. Lean v4.36.0's runner
+- `extern`: the same, with `@[extern]` on `Tier.ctorIdx` itself beside its `implemented_by`. Lean's runner
   still uses `_impl` here (it prints 493827161); the pair is still not as Lean generates it. Exit 0 before the fix.
 
 All but `deceq` and `beq` must stay findings (exit 1). With the same files written in the inductive's module and the generated

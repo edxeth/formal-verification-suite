@@ -369,7 +369,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- Theorems declared in the spec module, private and `_`-named ones too, in declaration order. A theorem Lean made
   -- itself (an equation lemma, an abstracted proof) has no declaration range of its own and is left out.
   let mut thms : Array (Name × ConstantInfo × Nat × Nat) := #[]
-  for (n, ci) in env.constants.map₁.toList do
+  -- `fold`, which both Lean versions give `map₁` (v4.37.0's ImportedConsts has no `toList`).
+  for (n, ci) in env.constants.map₁.fold (init := #[]) fun acc n ci => acc.push (n, ci) do
     if moduleOf env n == some spec && ci matches .thmInfo _ then
       if let some r ← run (findDeclarationRangesCore? n) then
         thms := thms.push (n, ci, r.range.pos.line, r.range.endPos.line)

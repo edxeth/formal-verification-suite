@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "lean": "v4.36.0",
+  "lean": "v4.37.0",
   "file": "Mutual.lean",
   "module": "Mutual",
   "target": "Mutual.main",
@@ -12,6 +12,7 @@
   },
   "axioms": [
     "propext",
+    "Classical.choice",
     "Quot.sound"
   ],
   "decls": [
@@ -369,6 +370,7 @@
       "home": "Init.Omega.Constraint",
       "axioms": [
         "propext",
+        "Classical.choice",
         "Quot.sound"
       ]
     },
@@ -385,7 +387,8 @@
       "kind": "def",
       "home": "Init.Omega.Constraint",
       "axioms": [
-        "propext"
+        "propext",
+        "Classical.choice"
       ]
     },
     {
@@ -393,7 +396,8 @@
       "kind": "theorem",
       "home": "Init.Omega.Constraint",
       "axioms": [
-        "propext"
+        "propext",
+        "Classical.choice"
       ]
     },
     {
@@ -465,6 +469,7 @@
       "home": "Init.Omega.LinearCombo",
       "axioms": [
         "propext",
+        "Classical.choice",
         "Quot.sound"
       ]
     },
