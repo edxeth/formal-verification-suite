@@ -82,7 +82,7 @@ An approval is a record that the agent writes, with `approve --by NAME`, after t
 - `axioms`: each theorem of the spec module, as compiled, that depends on an axiom other than `propext`, `Classical.choice` and `Quot.sound` (`sorryAx` among them), with those axioms.
 - `json`: findings on the `FromJson` and `ToJson` instances the runner's `main` uses (see "The generated runner").
 - `initializers`: empty here.
-- `unsafe`: every declaration outside the Lean toolchain (any library of the package or a dependency) that `main` or a claim reaches and that is `unsafe`, `implemented_by` (which covers `partial`), `opaque` or `extern`.
+- `unsafe`: every declaration outside the Lean toolchain (any library of the package or a dependency) that `main` or a claim reaches and that is `unsafe`, `implemented_by` (which covers `partial`), `opaque` or `extern`. One exception: `T.ctorIdx` with `@[implemented_by T.ctorIdx._impl]`, when both are exactly what Lean's `mkCtorIdx` generates for an inductive `T` declared in the same module (Inspect.lean rebuilds both values and compares).
 
 A claim with a hypothesis that names another hypothesis has no derived witness: Inspect stops with exit 2 and names the claim (`derive the witness statement of claim <name>`).
 

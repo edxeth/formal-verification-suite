@@ -22,13 +22,13 @@
   "lean-check": {
     "managedBy": "this repository (fork)",
     "upstreamRepo": "FasalZein/pi-pstack",
-    "upstreamPath": "local/skills/lean-check",
+    "upstreamPath": "skills/lean-check",
     "upstreamTests": [
       "test/lean-check.test.ts",
       "e2e/lean-check.sh"
     ],
-    "baseCommit": "d66651e9333803223a506d3c8f5e55b6d398885a",
-    "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and is merged into skills/lean-check and test/lean-check. The fork compares output JSON numbers by exact decimal value (parseJson's tagged strings and jsonEqual in scripts/core.ts, the sentence of SKILL.md step 3 that says so, the F15 tests of compareOutputs in test/lean-check/unit.test.ts and their reproductions in test/lean-check/fixtures/exact-json)."
+    "baseCommit": "cfd70928372e9337fb9ab3531c643ffd661afbbe",
+    "note": "baseCommit is the last upstream commit that changed upstreamPath or upstreamTests and whose content skills/lean-check and test/lean-check have or decline on purpose. Upstream builds skills/lean-check from its vendored copy of the suite (vendor/formal-verification-suite/skills/lean-check, equal to this fork before 41a969c) and three edits; the fork takes one, the T.ctorIdx / T.ctorIdx._impl exception (generatedCtorIdx in scripts/Inspect.lean, a parenthesis in SKILL.md's findings, a sentence in references/layout.md), tested by the ctor-idx-* cases of test/lean-check/e2e.sh with test/lean-check/fixtures/ctor-idx in place of upstream's one ctor-idx case. The fork changes that exception, so scripts/Inspect.lean is not byte-identical to upstream's: generatedCtorIdx also returns false when T.ctorIdx._impl has an implemented_by or an extern, or T.ctorIdx an extern (review F1 of 2026-12-15: the reach walk does not follow an implemented_by target; cases ctor-idx-impl-redirect, ctor-idx-impl-extern and ctor-idx-extern). It declines two on purpose: the ask-only frontmatter (disable-model-invocation: true and the description's \"when the owner asks\"), and Lean from PATH or Nix instead of elan (lean-check.ts and SKILL.md's Lean sentence, the lean-toolchain-less fallback, and its test and markers in test/lean-check.test.ts). The exact-decimal comparison of output JSON numbers (parseJson's tagged strings and jsonEqual in scripts/core.ts, the sentence of SKILL.md step 3, the F15 tests in test/lean-check/unit.test.ts and test/lean-check/fixtures/exact-json) began as a fork change and is upstream's too since 3207ec0."
   },
   "implicit-to-explicit": {
     "managedBy": "this repository (fork)",

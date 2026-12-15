@@ -111,6 +111,45 @@ def badKind (env : Environment) (n : Name) : Option String :=
     else if ci matches .opaqueInfo _ then some "opaque (or partial)"
     else none
 
+/-- Lean (from v4.36) makes `T.ctorIdx` for an inductive `T` with `@[implemented_by T.ctorIdx._impl]`, an unsafe
+`getObjTagNat`. True exactly when `n` is that pair as Lean made it, for an inductive declared in the same module outside
+the toolchain: both values are rebuilt here the way `mkCtorIdx` and `mkCtorIdxImpl` (Lean/Meta/Constructions/CtorIdx.lean)
+build them and must equal what the environment holds, and neither may carry another implemented_by or an extern. Any
+other implemented_by stays a finding. -/
+def generatedCtorIdx (env : Environment) (tc : NameSet) (n : Name) : MetaM Bool := do
+  let .str indName "ctorIdx" := n | return false
+  let some (.inductInfo info) := env.find? indName | return false
+  if !notToolchain env tc indName || moduleOf env n != moduleOf env indName || info.numCtors < 2 then return false
+  let implName := n.str "_impl"
+  if Compiler.getImplementedBy? env n != some implName then return false
+  let some (.defnInfo d) := env.find? n | return false
+  let some (.defnInfo i) := env.find? implName | return false
+  -- The reach walk does not follow an implemented_by target: _impl must compile as written, and ctorIdx only to _impl.
+  if (Compiler.getImplementedBy? env implName).isSome || isExtern env implName || isExtern env n then return false
+  if d.safety != .safe || i.safety != .unsafe || d.levelParams != info.levelParams || i.levelParams != info.levelParams then
+    return false
+  let us := info.levelParams.map mkLevelParam
+  forallBoundedTelescope info.type (info.numParams + info.numIndices) fun xs _ => do
+    let params := xs[:info.numParams].toArray
+    let indices := xs[info.numParams:].toArray
+    let indType := mkAppN (mkConst indName us) xs
+    let natType := mkConst ``Nat
+    let declType ← mkForallFVars xs (← mkArrow indType natType)
+    let value ← withLocalDeclD `x indType fun x => do
+      let motive ← mkLambdaFVars (indices.push x) natType
+      let mut value := mkAppN (mkConst (mkCasesOnName indName) (Level.one :: us)) params
+      value := mkApp (mkAppN (mkApp value motive) indices) x
+      for c in info.ctors do
+        let cInfo ← getConstInfoCtor c
+        let cType ← instantiateForall cInfo.type params
+        value := mkApp value (← forallBoundedTelescope cType cInfo.numFields fun ys _ => mkLambdaFVars ys (mkRawNatLit cInfo.cidx))
+      mkLambdaFVars (xs.push x) value
+    let implValue ← forallTelescope declType fun args _ => do
+      let discr := args[args.size - 1]!
+      let t ← inferType discr
+      mkLambdaFVars args (mkApp2 (mkConst ``getObjTagNat [← getLevel t]) t discr)
+    return d.type == declType && i.type == declType && d.value == value && i.value == implValue
+
 /-- `[init]` and `[builtin_init]` declarations (`initialize`, `builtin_initialize`) outside the toolchain: code that runs
 in the compiled runner before `main`. -/
 def initDecls (env : Environment) (tc : NameSet) : Array Name :=
@@ -405,12 +444,15 @@ unsafe def main (args : List String) : IO UInt32 := do
   if insts.isEmpty then
     IO.eprintln "Inspect: main of the runner calls no leanCheckLine"; return 2
   let jsonFindings ← checkJson env tc insts
-  let bad := (fromMain.toList ++ fromClaims.toList).eraseDups.filterMap fun n =>
-    (badKind env n).map fun k => Json.mkObj [("name", toJson (userName n).toString), ("kind", toJson k)]
+  let mut bad : Array Json := #[]
+  for n in (fromMain.toList ++ fromClaims.toList).eraseDups do
+    if let some k := badKind env n then
+      if k == "implemented_by (or partial)" && (← run (generatedCtorIdx env tc n)) then continue
+      bad := bad.push (Json.mkObj [("name", toJson (userName n).toString), ("kind", toJson k)])
   IO.println (Json.mkObj [
     ("format", toJson "lean-check-inspect"), ("version", toJson 4), ("initializers", toJson ([] : List String)),
     ("axioms", Json.arr axiomsOut), ("json", toJson jsonFindings),
     ("theorems", Json.arr out), ("wrongFunctions", toJson (wrongFns.map (·.toString))),
     ("wrongMissing", toJson (wrongMissing.map (·.toString))),
-    ("unsafe", Json.arr bad.toArray)]).compress
+    ("unsafe", Json.arr bad)]).compress
   return 0

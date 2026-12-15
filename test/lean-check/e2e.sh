@@ -219,6 +219,26 @@ case_ lake-ns-helper "claim discount_le_cap changed after approval" '
   "$tool" approve discount discount_le_cap --by Owner >/dev/null
   perl -0pi -e "s/def limit \(c : Int\) : Int := c\n/def limit (c : Int) : Int := c + 1000\n/" lean-check/lean/Lake/Extra/Limit.lean
   grep -q "c + 1000" lean-check/lean/Lake/Extra/Limit.lean'
+# Fork regression (upstream 41a969c): Lean v4.36 gives an inductive T with 2+ constructors a T.ctorIdx with
+# @[implemented_by T.ctorIdx._impl], which a derived DecidableEq or BEq reaches. That pair exactly as Lean generates it
+# is no finding; each other ctorIdx with implemented_by still is. Fixture modules: test/lean-check/fixtures/ctor-idx.
+ctor_idx() { # ctor_idx CASE: the fixture's modules for CASE; the model reaches them through tierGate, false in the kernel,
+  # and only on an input the generator never makes, so that a compiled tierGate that is true does not show in compare.
+  cp "$repo/test/lean-check/fixtures/ctor-idx/$1/"*.lean lean-check/lean/Checks/Discount/
+  perl -0pi -e "s/^/import Checks.Discount.Tier\n/; s/(    if priceCents ≤ 0)/    if tierGate \&\& priceCents == 987654321 then 0 else\n\$1/" $M
+  perl -0pi -e "s/  unfold discountCents\n  dsimp only\n/  unfold discountCents\n  dsimp only\n  simp only [tierGate_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]\n/g" $S
+  grep -q "if tierGate && priceCents == 987654321 then" $M && [ "$(grep -c tierGate_false $S)" -eq 2 ]
+}
+case_ ctor-idx-deceq "check: everything holds" 'ctor_idx deceq' 0
+case_ ctor-idx-beq "check: everything holds" 'ctor_idx beq' 0
+case_ ctor-idx-hand "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx hand'
+case_ ctor-idx-impl "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx impl'
+case_ ctor-idx-value "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx value'
+case_ ctor-idx-module "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx module'
+# Review F1 (2026-12-15): the generated values, but _impl or ctorIdx compiles to other code. Exit 0 at 9fdcb0f.
+case_ ctor-idx-impl-redirect "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx impl-redirect'
+case_ ctor-idx-impl-extern "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx impl-extern'
+case_ ctor-idx-extern "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx extern'
 drain
 
 # Fork regression (project trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
