@@ -146,7 +146,7 @@ type Facts = {
   /** The spec's text and leanSources() just before the build Inspect read (set by inspect, not by Inspect.lean). */
   specText: string; sources: string;
   theorems: LeanTheorem[]; wrongFunctions: string[]; wrongMissing: string[]; unsafe: { name: string; kind: string }[];
-  axioms: { name: string; axioms: string[] }[]; json: string[];
+  axioms: { name: string; axioms: string[] }[]; json: string[]; csimp: string[];
 };
 
 function specModule(t: Target): string {
@@ -186,8 +186,8 @@ function inspect(name: string, t: Target): Facts | Item {
   try {
     facts = JSON.parse(out.trim().split("\n").pop() ?? "");
     if (facts.format !== "lean-check-inspect" || !Array.isArray(facts.initializers)) throw new Error("not lean-check-inspect output");
-    if (facts.initializers.length === 0 && (!Array.isArray(facts.theorems) || !Array.isArray(facts.axioms) || !Array.isArray(facts.json)))
-      throw new Error("theorems, axioms or json missing");
+    if (facts.initializers.length === 0 && (!Array.isArray(facts.theorems) || !Array.isArray(facts.axioms) || !Array.isArray(facts.json) || !Array.isArray(facts.csimp)))
+      throw new Error("theorems, axioms, json or csimp missing");
     if (facts.initializers.length === 0 && !facts.theorems.every((th) => typeof th.key === "string" && Number.isInteger(th.endLine)))
       throw new Error("a theorem without key or endLine");
   } catch (e) {
@@ -291,9 +291,10 @@ function factItems(name: string, t: Target, f: Facts): Item[] {
   const present = new Set(claims.map((c) => shortName(c.name)));
   for (const k of Object.keys(t.approved)) if (!present.has(k)) items.push(finding(`${name}: approved claim ${k} is gone`));
   for (const w of f.wrongMissing) items.push(finding(`${name}: wrong function ${w} named in the manifest is not a definition of ${t.model.wrongModule}`));
-  for (const u of f.unsafe) items.push(finding(`${name}: ${u.name} is ${u.kind}, and the runner or a claim reaches it`));
+  for (const u of f.unsafe) items.push(finding(`${name}: ${u.name} is ${u.kind}, and the runner, a claim or the g of an @f = @g lemma reaches it`));
   for (const a of f.axioms) items.push(finding(`${name}: theorem ${shortName(a.name)} depends on ${a.axioms.join(", ")} (only propext, Classical.choice and Quot.sound are allowed)`));
   for (const j of f.json) items.push(finding(`${name}: runner JSON: ${j}`));
+  for (const c of f.csimp) items.push(finding(`${name}: ${c}`));
   return items;
 }
 

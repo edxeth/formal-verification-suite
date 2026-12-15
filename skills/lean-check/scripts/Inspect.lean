@@ -87,6 +87,18 @@ def reach (env : Environment) (tc : NameSet) (starts : Array Name) (stop : Name 
         todo := used.toList ++ todo
   return seen
 
+/-- Every constant outside the toolchain whose type is `@f = @g` for constants `f` and `g`, the one form a `@[csimp]`
+lemma takes (`Lean.Compiler.CSimp`), with `f` and `g`: in code compiled after the lemma, Lean's compiler calls `g` where the
+source names `f`. Read from types, not from the csimp extension, which keeps a `scoped` attribute only under its
+namespace and a `local` one not at all, though both change the code compiled after them in their own module. Taken
+whether or not anything reaches `f`: `f` can sit in code the walk does not enter (a generated `T.ctorIdx._impl`, a
+toolchain `macro_inline` value). -/
+def csimpForms (env : Environment) (tc : NameSet) : Array (Name × Name × Name) :=
+  env.constants.map₁.fold (init := #[]) fun acc n ci =>
+    match ci.type.eq? with
+    | some (_, .const f _, .const g _) => if notToolchain env tc n then acc.push (n, f, g) else acc
+    | _ => acc
+
 /-- The definitions a claim's statement reaches (not the model function, which compare ties to the real code), as
 text for the approval hash: a changed helper, abbrev or instance changes what an approved claim means. -/
 def definitionsText (env : Environment) (tc : NameSet) (model : Name) (ty : Expr) : String := Id.run do
@@ -354,7 +366,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let tc ← toolchainModules env0 sysroot
   let inits := initDecls env0 tc
   if !inits.isEmpty then
-    IO.println (Json.mkObj [("format", toJson "lean-check-inspect"), ("version", toJson 4),
+    IO.println (Json.mkObj [("format", toJson "lean-check-inspect"), ("version", toJson 5),
       ("initializers", toJson (inits.map fun n => (userName n).toString))]).compress
     return 0
   -- Notation and pretty-printer extensions load only with initializers on.
@@ -426,7 +438,9 @@ unsafe def main (args : List String) : IO UInt32 := do
       fields := fields ++ [("rejects", Json.mkObj [("name", toJson rn.toString), ("expected", toJson expected),
         ("present", toJson found.isSome), ("matches", toJson !hits.isEmpty), ("wrong", toJson (hits.map (·.toString)))])]
     out := out.push (Json.mkObj fields)
-  let fromMain := reach env tc #[`main]
+  let forms := csimpForms env tc
+  -- Each form's `g` is walked like the runner's own code.
+  let fromMain := reach env tc (#[`main] ++ forms.map (·.2.2))
   let fromClaims := reach env tc reachStarts
   -- Axioms of every theorem of the spec module, as compiled: cleanliness does not depend on which file holds the source.
   let standard := [``propext, ``Classical.choice, ``Quot.sound]
@@ -436,6 +450,17 @@ unsafe def main (args : List String) : IO UInt32 := do
     let extra := axs.filter (!standard.contains ·)
     if !extra.isEmpty then
       axiomsOut := axiomsOut.push (Json.mkObj [("name", toJson (userName n0).toString), ("axioms", toJson (extra.map (·.toString)))])
+  -- The compiler takes a form as proved. Lean names two ways to register an unsound csimp lemma: an axiom (sorry
+  -- among them) or `unsafe`, which a constant proved by itself needs and which leaves it without axioms.
+  let mut csimpOut : Array String := #[]
+  for (l, f, g) in forms do
+    let some ci := env.find? l | continue
+    if ci.isUnsafe then
+      csimpOut := csimpOut.push s!"{userName l} is unsafe and states @{f} = @{g}, the form of a @[csimp] lemma: compiled code may call {g} for {f} without proof"
+    if thms.any (·.1 == l) then continue
+    let extra := (← run (collectAxioms l)).filter (!standard.contains ·)
+    if !extra.isEmpty then
+      axiomsOut := axiomsOut.push (Json.mkObj [("name", toJson (userName l).toString), ("axioms", toJson (extra.map (·.toString)))])
   -- The JSON instances the runner's leanCheckLine calls use.
   let some mainCi := env.find? `main
     | IO.eprintln "Inspect: the runner defines no main"; return 2
@@ -451,8 +476,8 @@ unsafe def main (args : List String) : IO UInt32 := do
       if k == "implemented_by (or partial)" && (← run (generatedCtorIdx env tc n)) then continue
       bad := bad.push (Json.mkObj [("name", toJson (userName n).toString), ("kind", toJson k)])
   IO.println (Json.mkObj [
-    ("format", toJson "lean-check-inspect"), ("version", toJson 4), ("initializers", toJson ([] : List String)),
-    ("axioms", Json.arr axiomsOut), ("json", toJson jsonFindings),
+    ("format", toJson "lean-check-inspect"), ("version", toJson 5), ("initializers", toJson ([] : List String)),
+    ("axioms", Json.arr axiomsOut), ("json", toJson jsonFindings), ("csimp", toJson csimpOut),
     ("theorems", Json.arr out), ("wrongFunctions", toJson (wrongFns.map (·.toString))),
     ("wrongMissing", toJson (wrongMissing.map (·.toString))),
     ("unsafe", Json.arr bad)]).compress

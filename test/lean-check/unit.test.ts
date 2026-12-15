@@ -543,7 +543,7 @@ describe("lakefile.toml (leanExe and the keys lean-check reads)", () => {
 
 const claimFacts = () => ({
   format: "lean-check-inspect", version: 4, wrongFunctions: ["N.Wrong.triple"], wrongMissing: [] as string[],
-  unsafe: [] as { name: string; kind: string }[], initializers: [] as string[], axioms: [] as { name: string; axioms: string[] }[], json: [] as string[],
+  unsafe: [] as { name: string; kind: string }[], initializers: [] as string[], axioms: [] as { name: string; axioms: string[] }[], json: [] as string[], csimp: [] as string[],
   theorems: [
     { name: "N.f_doubles", line: 1, endLine: 2, key: "k1", doc: "f doubles.", claim: true, mentionsModel: true,
       statement: "∀ (x : Int), 0 ≤ x → N.f x = x + x",
@@ -742,6 +742,8 @@ describe("check (end to end with stand-ins)", () => {
     // toolchain ones, and an initializer outside the toolchain stops Inspect before it runs.
     ["axiom", (p) => p.facts((x) => x.axioms.push({ name: "N.f_doubles", axioms: ["sorryAx"] })), /theorem f_doubles depends on sorryAx/],
     ["runner JSON instance", (p) => p.facts((x) => x.json.push("N.instFromJsonIn is a hand-written Lean.FromJson instance for N.In")), /runner JSON: N.instFromJsonIn is a hand-written/],
+    // Review F1 of ab09e01: an unsafe constant of the csimp form @f = @g is a finding, reached or not.
+    ["unsafe csimp form", (p) => p.facts((x) => x.csimp.push("N.f_eq is unsafe and states @N.f = @N.g, the form of a @[csimp] lemma: compiled code may call N.g for N.f without proof")), /N.f_eq is unsafe and states @N.f = @N.g/],
     ["initializer", (p) => p.facts((x) => { x.initializers = ["N.hook"]; }), /N.hook is an initialize declaration/],
     ["implemented_by reached", (p) => p.facts((x) => x.unsafe.push({ name: "N.f", kind: "implemented_by (or partial)" })), /N.f is implemented_by/],
     ["approved claim gone", (p) => p.facts((x) => { x.theorems[0].name = "N.f_other"; }), /approved claim f_doubles is gone/],

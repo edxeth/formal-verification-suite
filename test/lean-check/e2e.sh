@@ -222,13 +222,14 @@ case_ lake-ns-helper "claim discount_le_cap changed after approval" '
 # Fork regression (upstream 41a969c): Lean v4.36 and v4.37 give an inductive T with 2+ constructors a T.ctorIdx with
 # @[implemented_by T.ctorIdx._impl], which a derived DecidableEq or BEq reaches. That pair exactly as Lean generates it
 # is no finding; each other ctorIdx with implemented_by still is. Fixture modules: test/lean-check/fixtures/ctor-idx.
-ctor_idx() { # ctor_idx CASE: the fixture's modules for CASE; the model reaches them through tierGate, false in the kernel,
+tier_gate() { # tier_gate DIR: the modules of fixtures/DIR; the model reaches them through tierGate, false in the kernel,
   # and only on an input the generator never makes, so that a compiled tierGate that is true does not show in compare.
-  cp "$repo/test/lean-check/fixtures/ctor-idx/$1/"*.lean lean-check/lean/Checks/Discount/
+  cp "$repo/test/lean-check/fixtures/$1/"*.lean lean-check/lean/Checks/Discount/
   perl -0pi -e "s/^/import Checks.Discount.Tier\n/; s/(    if priceCents ≤ 0)/    if tierGate \&\& priceCents == 987654321 then 0 else\n\$1/" $M
   perl -0pi -e "s/  unfold discountCents\n  dsimp only\n/  unfold discountCents\n  dsimp only\n  simp only [tierGate_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]\n/g" $S
   grep -q "if tierGate && priceCents == 987654321 then" $M && [ "$(grep -c tierGate_false $S)" -eq 2 ]
 }
+ctor_idx() { tier_gate "ctor-idx/$1"; }
 case_ ctor-idx-deceq "check: everything holds" 'ctor_idx deceq' 0
 case_ ctor-idx-beq "check: everything holds" 'ctor_idx beq' 0
 case_ ctor-idx-hand "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx hand'
@@ -239,6 +240,21 @@ case_ ctor-idx-module "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx
 case_ ctor-idx-impl-redirect "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx impl-redirect'
 case_ ctor-idx-impl-extern "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx impl-extern'
 case_ ctor-idx-extern "Checks.Discount.Tier.ctorIdx is implemented_by" 'ctor_idx extern'
+# Review F3 (2026-12-15): a @[csimp] lemma @f = @g makes the compiled runner call g where the model names f; the walk
+# follows it, so g's implemented_by or extern, or a lemma resting on sorry, is a finding. Each passed 0606e56 with exit 0
+# while the runner printed 0 for the input where the kernel's model gives 493827161. Fixtures: test/lean-check/fixtures/csimp.
+case_ csimp-generic "Checks.Discount.plainIdx2 is implemented_by" 'tier_gate csimp/generic'
+case_ csimp-extern "Checks.Discount.plainIdx2 is extern" 'tier_gate csimp/extern'
+case_ csimp-toolchain "Checks.Discount.myLen is implemented_by" 'tier_gate csimp/toolchain'
+case_ csimp-inline "Checks.Discount.myDecEq is implemented_by" 'tier_gate csimp/inline'
+case_ csimp-local "Checks.Discount.plainIdx2 is implemented_by" 'tier_gate csimp/local'
+case_ csimp-sorry "theorem plainIdx_eq depends on sorryAx" 'tier_gate csimp/sorry'
+case_ csimp-ctor-idx "Checks.Discount.Tier.idx2 is implemented_by" 'tier_gate csimp/ctor-idx'
+case_ csimp-harmless "check: everything holds" 'tier_gate csimp/harmless' 0
+# Review F1 of ab09e01: an unsafe @f = @g has no axioms, followed or not (unsafe-tag only changes the exempt ctorIdx._impl).
+case_ csimp-unsafe-lemma "Checks.Discount.plainIdx_eq is unsafe" 'tier_gate csimp/unsafe-lemma'
+case_ csimp-unsafe-tag "Checks.Discount.tag_eq is unsafe" 'tier_gate csimp/unsafe-tag'
+case_ csimp-toolchain-harmless "check: everything holds" 'tier_gate csimp/toolchain-harmless' 0
 drain
 
 # Fork regression (project trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
