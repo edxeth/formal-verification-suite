@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### New Features
+
+- **Lean v4.37.0**: lean-check and statechart's Lean mode run Lean `v4.37.0` as well as `v4.36.0`, and new projects start on `v4.37.0`. See [skills/lean-check/SKILL.md](skills/lean-check/SKILL.md).
+
 ### Added
 
 #### lean-check and statechart run Lean v4.37.0
@@ -81,5 +87,6 @@ Refs: `ce5da75`, `2a74525`, `0f2c7f2`
 
 `ledger set FILE PATH VALUE` edits one part of a ledger. `ledger init` refuses a folder that a site publishes unless you pass `--published`. Every command reports invalid JSON with its line and column.
 
-[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/edxeth/formal-verification-suite/releases/tag/v0.1.0
