@@ -33,8 +33,12 @@ FILE="docs/state-machines.json"
 
 Read the code in scope with [`references/signals.md`](references/signals.md). Add a coverage entry for each area (then `areas` prints its file count) and a `pending` machine for each machine you find, with its `loss` and a `why` such as "found, not traced yet".
 
-- **With helpers** (you can start subagents): give each area to a read-only helper with `references/signals.md` and the machine fields of `ledger.md`. Re-read the cited lines of what it returns before you write it down; a claim you did not re-read keeps the mark `read (helper)`. To hand out tracing, follow the helper paragraph of `ledger.md` ("Start here").
-- **Alone**: read every file of each area yourself, in full. A keyword search misses most machines. When the scope is too large, read fewer areas in full and mark the rest `not read` with a note; `check` keeps each such area open until you read it in full or take it out of the scope. Model only machines whose areas you read in full.
+Work alone by default. If you have help, follow the delegation rules of the user, project and tools. **One writer per checkout.** Only the person or agent leading the audit writes in the main checkout, asks the owner questions and finishes the audit.
+
+Read every file in each area in full. A keyword search misses most machines. Mark unfinished areas `not read` or `in part` with a note. Model a machine only after its areas have been read in full.
+
+- **For a separate investigation**, give a read-only helper the scope, `references/signals.md` and the machine fields of `ledger.md`. Ask for coverage, gaps and cited lines. Re-read the lines before recording a claim or mark it `read (helper)`.
+- **After the sweep**, divide work only where the rules are independent. Check rules that span machines yourself, including the order of events (for example, can resetting a counter let the same reward pay twice?). See [Sharing the work](references/ledger.md#sharing-the-work) to hand off a trace.
 
 Values that track one entity under one owner are one machine; values that change independently are separate machines. A machine that a verify skill or a `Verified code:` line of the project already checks takes the treatment `verify skill`: run the project's check, bring it in line with `/maintain-formal-verification-skill` when it lags, and record what its model leaves out.
 
@@ -73,7 +77,7 @@ A **finding** is a lead that the real code did, in a test. Everything else stays
 - Enter where a user, a client or a job enters, and assert on the machine's `loss`, beyond the broken rule. When the sequence needs a crash, an outage or a slow write, inject it at the store or the network and mark the lead `replayed (fault)`. A reproduced attempt goes with either mark, `replayed` or `replayed (fault)`.
 - Keep each replay in the project's suite as an expected failure (`test.failing`, `xfail`) that names its lead, so a fix shows as an unexpected pass. When the task asks for plain failing tests, write them so. When the project's rules admit no such file, ask the owner where it goes.
 - When the code makes the sequence impossible, the clear cites the lines that block it on every path. When the order can occur, only a checked run that covers that order clears the lead. `state-bugs.md` says which reasons clear a lead.
-- Before `all`, re-trace each finding, and each clear whose line is in another module, with a fresh read: a helper gets only the finding, without your reasoning; with no helpers, start again from the entry point yourself. A step that fails makes the finding a question.
+- Before `all`, re-trace each finding, and each clear whose line is in another module, with a fresh read. Start again from the entry point yourself or give an independent reader only the claim, without your reasoning. A step that fails makes the finding a question.
 
 ## Questions for the owner
 

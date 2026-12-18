@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Implicit to explicit**: work alone by default. Read-only helpers can share a checkout. The [handoff instructions](skills/implicit-to-explicit/references/ledger.md#sharing-the-work) explain how to combine work from separate copies without requiring a particular tool or agent role.
+
 ## [0.2.0] - 2026-12-15
 
 ### New Features
