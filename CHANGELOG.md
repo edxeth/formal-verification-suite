@@ -5,10 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **Older part ledgers** can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
+- **Missing replay tests** now block every audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
+
 ### Changed
 
-- **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without requesting their full instructions at startup. The [handoff instructions](skills/implicit-to-explicit/references/ledger.md#sharing-the-work) work without a particular tool or agent role.
-- **Ledger compatibility**: start fresh parts with `init --from` before merging. Parts now check covered source and returned replay files against snapshots and cannot supply owner answers. All audits, including older ones, reject missing replay and attempt files. Existing main ledgers need no format change.
+- **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without loading their full instructions at startup.
+
+### Fixed
+
+#### Check the evidence before combining audits
+Refs: `907c46e`, `67182d4`
+
+A part could supply an answer the owner never gave or pass review against different working files. The ledger now keeps owner answers in the main audit and rejects a handoff if the covered source or recorded replay files have changed. The audit lead still needs to run the tests and confirm why they failed.
 
 ## [0.2.0] - 2026-12-15
 
