@@ -9,8 +9,9 @@ import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { main, type Tools } from "../../../skills/implicit-to-explicit/scripts/ledger.ts";
 import { mergeLedgers, partOf, sameJson, type Part } from "../../../skills/implicit-to-explicit/scripts/merge.ts";
+import { replaySnapshot } from "../../../skills/implicit-to-explicit/scripts/source.ts";
 import { validate } from "../../../skills/implicit-to-explicit/scripts/validate.ts";
-import { drawLedger, ctxOf, type Gen } from "./gen.ts";
+import { drawLedger, ctxOf, words, type Gen } from "./gen.ts";
 
 type J = Record<string, any>;
 const show = (x: unknown) => JSON.stringify(x);
@@ -18,6 +19,7 @@ const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const PURE = { testCases: 100 };
 const CASES = { testCases: 25 };
 const FILE = "docs/state-machines.json";
+const SOURCE = "a".repeat(64);
 
 // The generator shares question Q1 across machines; a part must be valid alone, so each machine gets its
 // own question with its own leads.
@@ -61,7 +63,7 @@ function drawCase(tc: TestCase): Case {
   const em = validate(main, ctxOf(g)).errors;
   if (em.length) throw new Error("main not valid: " + show(em));
   const parts = groups.map((ids, k) => {
-    const r = partOf(main, ids);
+    const r = partOf(main, ids, SOURCE, []);
     if ("errors" in r) throw new Error(show(r.errors));
     const p = r.ledger;
     p.machines = p.machines.map((m: J) => copy(L.machines.find((x: J) => x.id === m.id)));
@@ -158,6 +160,16 @@ test("9 clash, questions: two files with one question id and different content a
     if (!cl.some((x) => x.includes('"Q99"') && names.every((n) => x.includes(n)))) throw new Error("clash not named: " + show(cl));
   }, PURE));
 
+test("no part can supply an owner answer, regardless of its position or the answer text", () =>
+  hegel.test((tc) => {
+    const c = drawCase(tc);
+    const part = tc.draw(gs.sampledFrom(c.parts), "answering part");
+    const answer = tc.draw(gs.booleans(), "keep") ? "keep" : words(tc, "answer");
+    part.ledger.questions.push({ id: "Q99", leads: [], asks: "Keep it?", recommended: "yes", because: "Same rule.", answer });
+    const clashes = clashesOf(c.main, c.parts);
+    if (!clashes.some((x) => x.includes(part.name) && x.includes("Q99") && x.includes("answer"))) throw new Error(show(clashes));
+  }, PURE));
+
 test("10 a part with another commit or schema is refused", () =>
   hegel.test((tc) => {
     const c = drawCase(tc);
@@ -246,6 +258,7 @@ test("14 order of parts: merge(A, B) and merge(B, A) agree on replaced machines,
 // ---- through main(), with a temp repository ----
 
 const tools: Tools = {
+  sourceSnapshot: () => ({ digest: SOURCE, files: [], added: [] }),
   statechart: async () => Promise.reject(new Error("statechart is not used here")),
   simulate: async () => Promise.reject(new Error("simulate is not used here")),
   renderMermaid: async () => Promise.reject(new Error("renderMermaid is not used here")),
@@ -265,7 +278,17 @@ function repo(c: Case): string {
   }
   fs.mkdirSync(path.join(root, "docs"), { recursive: true });
   write(root, FILE, c.main);
-  for (const p of c.parts) write(root, p.name, p.ledger);
+  for (const p of c.parts) {
+    // These parts were filled in memory rather than with the CLI's set.
+    const paths = new Set<string>();
+    for (const m of p.ledger.machines) for (const lead of m.leads ?? []) {
+      if (lead.replay) paths.add(lead.replay);
+      if (lead.attempt?.test) paths.add(lead.attempt.test);
+    }
+    const snapshot = replaySnapshot(root, [...paths]);
+    if ("error" in snapshot) throw new Error(snapshot.error);
+    write(root, p.name, paths.size ? { ...p.ledger, partReplays: snapshot.digest } : p.ledger);
+  }
   return root;
 }
 function snapshot(root: string): Map<string, string> {

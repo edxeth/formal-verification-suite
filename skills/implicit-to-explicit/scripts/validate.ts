@@ -34,7 +34,7 @@ export const ENUMS = {
   verifyResult: ["pass", "fail"],
 };
 export const KEYS: Record<string, string[]> = {
-  top: ["schema", "project", "scope", "commit", "updated", "coverage", "machines", "questions"],
+  top: ["schema", "project", "scope", "commit", "partSource", "partFiles", "partReplays", "updated", "coverage", "machines", "questions"],
   coverage: ["area", "inScope", "files", "read", "by", "note", "machines"],
   machine: ["id", "name", "loss", "treatment", "why", "scores", "carriers", "writers", "states", "events", "cells", "kinds", "leads", "model", "verify", "picture"],
   scores: ["harm", "interleavings", "noMeaning", "modules"],
@@ -239,6 +239,14 @@ export function validate(input: unknown, ctx: Context): Findings {
   str(top, "scope", "$", true);
   // the commit is data for git, never an option: a hexadecimal object name
   if (str(top, "commit", "$", false) !== null && !COMMIT.test(top.commit as string)) err(1, "$.commit", "not a commit hash of 7 to 40 hexadecimal digits: " + show(top.commit));
+  if (has(top, "partSource")) {
+    re(top, "partSource", "$", /^[a-f0-9]{64}$/, "source snapshot");
+    const files = arr(top, "partFiles", "$") ?? [];
+    files.forEach((v, i) => {
+      if (typeof v !== "string" || !validPath(v)) err(1, "partFiles[" + i + "]", "expected a covered file path");
+    });
+    if (has(top, "partReplays")) re(top, "partReplays", "$", /^[a-f0-9]{64}$/, "replay snapshot");
+  } else if (has(top, "partFiles") || has(top, "partReplays")) err(1, "partSource", "only a part keeps source and replay snapshots");
   str(top, "updated", "$", false, false);
   // paths below are written without the leading "$."
   const fix = (items: Item[], from: number) => {
@@ -503,7 +511,7 @@ export function validate(input: unknown, ctx: Context): Findings {
       if (result === "cleared" && mark !== "checked" && !has(o, "clearedBy")) err(4, q + ".clearedBy", "missing: required for a cleared lead unless the mark is \"checked\"");
       cites.push(...ats(o, "clearedBy", q, false));
       if ((mark === "replayed" || mark === "replayed (fault)") && !has(o, "replay")) err(4, q + ".replay", "missing: required for the mark " + show(mark));
-      path(o, "replay", q, false, false);
+      path(o, "replay", q, true, false);
       if (has(o, "rule")) {
         if (re(o, "rule", q, RULE_ID, "rule id") !== null && model && !ruleIds.has(o.rule as string)) err(2, q + ".rule", "no rule " + show(o.rule) + " in the model of " + show(mid));
       }
@@ -525,8 +533,7 @@ export function validate(input: unknown, ctx: Context): Findings {
         const a = obj(o.attempt, aq, KEYS.attempt);
         if (a) {
           const outcome = en(a, "outcome", aq, ENUMS.attemptOutcome);
-          if (outcome === "could not build") path(a, "test", aq, false, false);
-          else path(a, "test", aq, false);
+          path(a, "test", aq, true, outcome !== "could not build");
           if (outcome === "refused by the code") {
             if (!has(a, "at")) err(4, aq + ".at", "missing: required when the code refused the attempt");
             const at = has(a, "at") ? oneAt(a, "at", aq) : [];
@@ -870,6 +877,7 @@ export function validate(input: unknown, ctx: Context): Findings {
     str(o, "because", q, true);
     ats(o, "at", q, false);
     if (!has(o, "answer")) err(1, q + ".answer", "missing: required (null until the owner answers)");
+    else if (has(top, "partSource") && o.answer !== null) err(1, q + ".answer", "a part cannot record an answer to " + id + "; leave it null for the main ledger");
     // the owner's answer is the owner's text: rule 6 does not apply to it
     else if (o.answer !== null) str(o, "answer", q, false);
     if (id !== null) {

@@ -89,11 +89,17 @@ export function next(l: J, f: Findings, file: string): Next {
     const kind = kindOf(i, true);
     return { kind, path: i.path, do: fill(kind, vars(i, kind)), remaining, also: [] };
   }
-  const open = items.filter((x) => x.kind !== "ready question");
+  // Parts inherit the entire sweep. Only the main ledger directs unrelated reading and owner decisions.
+  const part = l.partSource !== undefined;
+  const open = items.filter((x) => x.kind !== "ready question" && !(part && x.i.path.startsWith("coverage[")));
   if (open.length) {
     const first = [...open].sort((a, b) => machineOf(a.i.path) - machineOf(b.i.path) || (ORDER.get(a.kind) as number) - (ORDER.get(b.kind) as number))[0];
-    return { kind: first.kind, path: first.i.path, do: fill(first.kind, vars(first.i, first.kind)), remaining, also: [] };
+    const instruction = part && first.kind === "pending"
+      ? "Trace machine " + vars(first.i, first.kind).machine + " in this part. Leave the page to the main ledger."
+      : fill(first.kind, vars(first.i, first.kind));
+    return { kind: first.kind, path: first.i.path, do: instruction, remaining, also: [] };
   }
+  if (part) return { kind: "return part", path: null, do: "Return this part and its files to the main audit. Leave all questions unanswered.", remaining, also: [] };
   if (questionsOpen && readyIds.length) {
     const asks = readyIds.map((id) => {
       const q = l.questions.find((x: J) => x.id === id);

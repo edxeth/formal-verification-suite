@@ -15,9 +15,22 @@ export function sameJson(a: unknown, b: unknown): boolean {
 
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-// The part ledger that hands the machines ids to a helper: FILE's head fields, its coverage with only those
-// machines, the machines as they are in FILE's order, and no questions. Only pending machines are handed out.
-export function partOf(main: J, ids: string[]): { ledger: J } | { errors: string[] } {
+// A question may span machines. Its answer and the links to other machines stay in the main ledger.
+function questionForPart(question: J, ids: Set<string>): J {
+  return { ...copy(question), leads: question.leads.filter((ref: string) => ids.has(ref.split("/")[0])), answer: null };
+}
+
+function partQuestions(questions: J[], ids: Set<string>): J[] {
+  const local = questions.map((question) => questionForPart(question, ids));
+  const byId = new Map(local.map((question) => [question.id, question]));
+  const needed = new Set(local.filter((question) => question.leads.length).map((question) => question.id));
+  // Set iteration visits added prerequisites too, without recursing down long chains.
+  for (const id of needed) for (const prior of byId.get(id)?.after ?? []) needed.add(prior);
+  return local.filter((question) => needed.has(question.id));
+}
+
+/** Hand out pending machines with their linked questions, never the owner's answers. */
+export function partOf(main: J, ids: string[], partSource: string, partFiles: string[]): { ledger: J } | { errors: string[] } {
   const want = new Set(ids);
   const errors: string[] = [];
   if (want.size === 0) errors.push("init --from: give at least one --machine ID");
@@ -32,10 +45,12 @@ export function partOf(main: J, ids: string[]): { ledger: J } | { errors: string
     project: main.project,
     scope: main.scope,
     commit: main.commit,
+    partSource,
+    partFiles,
     ...("updated" in main ? { updated: main.updated } : {}),
     coverage: main.coverage.map((c: J) => ({ ...copy(c), machines: c.machines.filter((id: string) => want.has(id)) })),
     machines: main.machines.filter((m: J) => want.has(m.id)).map(copy),
-    questions: [],
+    questions: partQuestions(main.questions, want),
   };
   return { ledger };
 }
@@ -49,9 +64,16 @@ const q = JSON.stringify;
 // Puts the parts back into main. Every clash is listed; with a clash no ledger comes out.
 export function mergeLedgers(mainName: string, main: J, parts: Part[]): Merged | { clashes: string[] } {
   const clashes: string[] = [];
-  for (const p of parts)
+  const paths = (ledger: J) => ledger.coverage.map((area: J) => area.area).sort();
+  const coveragePaths = paths(main);
+  if (Object.hasOwn(main, "partSource")) clashes.push("merge: " + mainName + " is a part, not the main ledger");
+  for (const p of parts) {
+    if (!Object.hasOwn(p.ledger, "partSource")) clashes.push("merge: " + p.name + " has no source snapshot; use init PART --from FILE for a fresh handoff");
+    if (!sameJson(paths(p.ledger), coveragePaths))
+      clashes.push("merge: coverage paths changed since " + p.name + " was assigned; start a fresh handoff and retrace the affected machines");
     for (const f of ["schema", "commit"])
       if (p.ledger[f] !== main[f]) clashes.push("merge: " + f + " " + q(p.ledger[f]) + " of " + p.name + " differs from " + q(main[f]) + " of " + mainName);
+  }
 
   // machines: the first part that holds an id gives it; another part with other content is a clash
   const fromPart = new Map<string, { m: J; name: string }>();
@@ -70,15 +92,19 @@ export function mergeLedgers(mainName: string, main: J, parts: Part[]): Merged |
   const qs = new Map<string, { x: J; name: string }>();
   for (const x of main.questions) qs.set(x.id, { x, name: mainName });
   const newQuestions: J[] = [];
-  for (const p of parts)
+  for (const p of parts) {
+    const ids = new Set<string>(p.ledger.machines.map((m: J) => m.id));
     for (const x of p.ledger.questions) {
+      if (x.answer !== null) clashes.push("merge: " + p.name + " contains an answer to " + x.id + "; only the main ledger records owner decisions");
       const seen = qs.get(x.id);
-      if (seen && !sameJson(seen.x, x)) clashes.push("merge: question " + q(x.id) + " differs between " + seen.name + " and " + p.name);
+      const expected = seen?.name === mainName ? questionForPart(seen.x, ids) : seen?.x;
+      if (seen && !sameJson(expected, x)) clashes.push("merge: question " + q(x.id) + " differs between " + seen.name + " and " + p.name);
       if (!seen) {
         qs.set(x.id, { x, name: p.name });
         newQuestions.push(x);
       }
     }
+  }
 
   // coverage: every pair of files that hold one area must agree, unless one side is read in full
   const holders = new Map<string, { c: J; name: string }[]>();

@@ -22,7 +22,8 @@ export function drawCommit(tc: TestCase, label = "commit"): string {
 
 // fixed: machine 0 holds a fixed lead (it has cells: use it with modelled); leftAsIs: machine 0 is left as is
 export function drawLedger(tc: TestCase, opts: { minMachines?: number; modelled?: boolean; verifySkill?: boolean; fixed?: boolean; leftAsIs?: boolean } = {}): Gen {
-  const files = new Set<string>();
+  // Replay fixtures referenced by generated leads and the mutations of those leads.
+  const files = new Set(["tests/found.test.ts", "tests/fixed.test.ts", "tests/refused.test.ts", "tests/only.test.ts", "tests/x.test.ts", "t.ts"]);
   const nMachines = tc.draw(gs.integers({ minValue: opts.minMachines ?? 0, maxValue: 4 }), "machines");
   const machines: J[] = [];
   const coverage: J[] = [];

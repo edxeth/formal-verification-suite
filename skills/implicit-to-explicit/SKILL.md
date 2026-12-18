@@ -33,14 +33,14 @@ FILE="docs/state-machines.json"
 
 Read the code in scope with [`references/signals.md`](references/signals.md). Add a coverage entry for each area (then `areas` prints its file count) and a `pending` machine for each machine you find, with its `loss` and a `why` such as "found, not traced yet".
 
-Work alone by default. If you have help, follow the delegation rules of the user, project and tools. **One writer per checkout.** Only the person or agent leading the audit writes in the main checkout, asks the owner questions and finishes the audit.
+Delegation is optional. Work alone or use subagents as the user, project and available tools allow. **One writer per checkout.** Whoever runs FILE owns the main checkout, asks the owner questions and finishes the audit. If assigned a part, follow [Sharing the work](references/ledger.md#sharing-the-work) and return only that work.
 
 Read every file in each area in full. A keyword search misses most machines. Mark unfinished areas `not read` or `in part` with a note. Model a machine only after its areas have been read in full.
 
-- **For a separate investigation**, give a read-only helper the scope, `references/signals.md` and the machine fields of `ledger.md`. Ask for coverage, gaps and cited lines. Re-read the lines before recording a claim or mark it `read (helper)`.
-- **After the sweep**, divide work only where the rules are independent. Check rules that span machines yourself, including the order of events (for example, can resetting a counter let the same reward pay twice?). See [Sharing the work](references/ledger.md#sharing-the-work) to hand off a trace.
+- **Investigation:** subagents sharing your checkout only read. They can return proposed entries, models or tests for you to apply. Supply any missing context: scope, `references/signals.md` and the machine fields of `ledger.md`. Ask for files read in full, gaps and cited lines. Record their coverage as `by: helper`. Re-read a claim's cited lines or mark it `read (helper)`.
+- **Tracing:** delegate writes only after the sweep, only for independent rules and only in separate working copies. Check rules that span machines yourself, including the order of events (can resetting a counter let the same reward pay twice?).
 
-Values that track one entity under one owner are one machine; values that change independently are separate machines. A machine that a verify skill or a `Verified code:` line of the project already checks takes the treatment `verify skill`: run the project's check, bring it in line with `/maintain-formal-verification-skill` when it lags, and record what its model leaves out.
+Values that track one entity under one owner are one machine; values that change independently are separate machines. A machine that a verify skill or a `Verified code:` line of the project already checks takes the treatment `verify skill`: run the project's check, use `maintain-formal-verification-skill` only if the check has fallen behind the code, and record what its model leaves out.
 
 Keep the machines in rank order, the worst first: by harm, then by the points where other code can run between a read and the write that follows, then by combinations with no meaning, then by modules. Harm is the worst that a bad state does, not how likely it is: follow the stored values to what a user sees, pays or owns. The scale is under `scores` in `ledger.md`.
 
@@ -75,9 +75,9 @@ A **finding** is a lead that the real code did, in a test. Everything else stays
 - In a machine with harm "high", every lead marked `checked` (cleared ones too) and every question lead is owed an attempt: the test shows what the code does today and what the user loses, and the owner still decides what it should do. A test that shows both makes the lead a finding that keeps its question: a finding says what the code does, not that the owner must change it. Record `could not build` only when the test cannot run here, or when it ran and shows no loss, and keep a test that ran. `outline FILE MACHINE/LEAD` prints the test to write; `--fast-check` prints it in TypeScript. Ask the owner before you add a test library to the project.
 - Replay the cheap half first: the server's half of a screen lead before the screen.
 - Enter where a user, a client or a job enters, and assert on the machine's `loss`, beyond the broken rule. When the sequence needs a crash, an outage or a slow write, inject it at the store or the network and mark the lead `replayed (fault)`. A reproduced attempt goes with either mark, `replayed` or `replayed (fault)`.
-- Keep each replay in the project's suite as an expected failure (`test.failing`, `xfail`) that names its lead, so a fix shows as an unexpected pass. When the task asks for plain failing tests, write them so. When the project's rules admit no such file, ask the owner where it goes.
+- First run the replay as an ordinary test. Confirm it fails at the assertion showing the loss, not in setup or on another error. Keep each replay in the project's suite as an expected failure (`test.failing`, `xfail`) that names its lead, so a fix shows as an unexpected pass. When the task asks for plain failing tests, write them so. When the project's rules admit no such file, ask the owner where it goes.
 - When the code makes the sequence impossible, the clear cites the lines that block it on every path. When the order can occur, only a checked run that covers that order clears the lead. `state-bugs.md` says which reasons clear a lead.
-- Before `all`, re-trace each finding, and each clear whose line is in another module, with a fresh read. Start again from the entry point yourself or give an independent reader only the claim, without your reasoning. A step that fails makes the finding a question.
+- Before `all`, re-trace each finding, and each clear whose line is in another module, with a fresh read. Give only the claim to a reader who has not seen your reasoning, including through inherited conversation. Otherwise start again from the entry point yourself and say the recheck was not independent. A step that fails makes the finding a question.
 
 ## Questions for the owner
 
@@ -95,7 +95,7 @@ Write each answer with `answer`. Answers come only from the owner: with nobody t
 `all` writes the report `state-machines.md` and the page `state-machines/index.html` beside the ledger, with a picture of each machine that has a table, and the paths and charts the checker produced, all drawn by the tool from the ledger. Their reader reads no code:
 
 - **Plain words.** Every name, meaning, loss, harm, lead text and question uses the product's nouns and the words its screens show, and no name from the code or the model. `check` catches code tokens, not jargon.
-- **Every chart needs a view.** `runs` gives `/statechart` the model's view as `--view`; its `state` and `step` turn model values into plain words. When the hand part adds a variable or an action, extend them. Run [statechart](../statechart/SKILL.md) by hand only to debug, and then with `--view` set to the model's view.
+- **Every chart needs a view.** `runs` calls `statechart` with the model's view as `--view`; its `state` and `step` turn model values into plain words. When the hand part adds a variable or an action, extend them. Only for debugging, consult the `statechart` skill and run it by hand with that same view.
 
 ## Afterwards (when the owner asks for it, after the report)
 

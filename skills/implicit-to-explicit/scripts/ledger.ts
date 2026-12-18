@@ -10,10 +10,11 @@ import { PELE_OPTIONS, PELE_VERSION, withColors } from "./render.ts";
 import { applyAnswer, changesSince, classify, outline, outlineFastCheck, type Runner } from "./agent.ts";
 import { merge, moduleName, scaffold } from "./scaffold.ts";
 import { mergeLedgers, partOf } from "./merge.ts";
+import { replaySnapshot, sourceSnapshot } from "./source.ts";
 import { conformCmd } from "./conform.ts";
 import { next, nextText } from "./next.ts";
 import { part, partText, rowText, rows } from "./read.ts";
-import { generatedBase, validate, type Findings } from "./validate.ts";
+import { areaOf, generatedBase, validate, validPath, type Findings } from "./validate.ts";
 
 type J = Record<string, any>;
 export type Tools = {
@@ -23,6 +24,7 @@ export type Tools = {
   simulate: (spec: string, config: string, opts: { runs: number; seed: number; deadlock: boolean }) => Promise<{ status: number; output: string; via?: string }>;
   // the files under an area at a commit (git ls-tree); absent in tests of the pure core
   listFiles?: (root: string, commit: string, area: string) => string[];
+  sourceSnapshot?: typeof sourceSnapshot;
   // renders Mermaid text with Pele: the SVG text and the graph Pele drew (node ids, edge ids)
   renderMermaid: (mermaid: string) => Promise<{ svg: string; graph: PeleGraph }>;
 };
@@ -78,9 +80,7 @@ async function peleModule(): Promise<J> {
   return import(entry);
 }
 
-// a test file: a folder test, tests or __tests__ on its path, or a name like x.test.ts or x.spec.js
-// a test file: under a folder test, tests, __tests__ or spec; or named x.test.ts, x.spec.js, x_test.go,
-// test_x.py, x_test.py, x_spec.rb or x_test.rb
+/** Test files do not count toward the size of a coverage area. */
 export const isTestFile = (p: string) =>
   /(^|\/)(test|tests|__tests__|spec)\//.test(p) || /\.(test|spec)\.[^./]+$/.test(p) || /_test\.(go|py|rb)$/.test(p) || /(^|\/)test_[^/]*\.py$/.test(p) || p.endsWith("_spec.rb");
 export function gitListFiles(root: string, commit: string, area: string): string[] {
@@ -121,7 +121,32 @@ export function findRoot(start: string): string {
   }
 }
 
-type Loaded = { file: string; root: string; ledgerDir: string; text: string; ledger: J; findings: Findings };
+type Loaded = { file: string; root: string; ledgerDir: string; text: string; ledger: J; findings: Findings; added?: string[] };
+
+// The ledger may still be under construction, with errors for check to report.
+function replayPaths(ledger: J): Set<string> {
+  const tests = new Set<string>();
+  for (const machine of Array.isArray(ledger.machines) ? ledger.machines : []) {
+    for (const lead of Array.isArray(machine?.leads) ? machine.leads : []) {
+      for (const name of [lead?.replay, lead?.attempt?.test])
+        if (typeof name === "string" && validPath(name)) tests.add(name);
+    }
+  }
+  return tests;
+}
+
+// Bind a replay when it is recorded, never as a side effect of check or merge.
+function bindReplays(root: string, ledger: J): string | null {
+  const names = replayPaths(ledger);
+  if (!names.size) {
+    delete ledger.partReplays;
+    return null;
+  }
+  const snapshot = replaySnapshot(root, [...names]);
+  if ("error" in snapshot) return snapshot.error;
+  ledger.partReplays = snapshot.digest;
+  return null;
+}
 
 function load(file: string, tools: Tools = {} as Tools): Loaded {
   const abs = path.resolve(file);
@@ -134,7 +159,24 @@ function load(file: string, tools: Tools = {} as Tools): Loaded {
   } catch (e) {
     return { file: abs, root, ledgerDir, text, ledger: {}, findings: { errors: [{ rule: 1, path: "$", message: "$: not JSON: " + (e as Error).message }], open: [] } };
   }
-  return { file: abs, root, ledgerDir, text, ledger, findings: findingsOf(ledger, root, ledgerDir, tools) };
+  const findings = findingsOf(ledger, root, ledgerDir, tools);
+  let added: string[] = [];
+  if (ledger?.partSource !== undefined && !findings.errors.some((e) => /^(coverage|partSource|partFiles)/.test(e.path))) {
+    const snapshot = (tools.sourceSnapshot ?? sourceSnapshot)(root, ledger.coverage.map((c: J) => c.area), ledger.partFiles);
+    if ("error" in snapshot || snapshot.digest !== ledger.partSource) {
+      const reason = "error" in snapshot ? snapshot.error : "covered source differs from the handoff";
+      findings.errors.unshift({ rule: 1, path: "partSource", message: "partSource: " + reason + "; restore the same source or start a fresh handoff" });
+    } else added = snapshot.added;
+    const tests = replayPaths(ledger);
+    if (tests.size || ledger.partReplays !== undefined) {
+      const current = replaySnapshot(root, [...tests]);
+      if ("error" in current || current.digest !== ledger.partReplays) {
+        const reason = "error" in current ? current.error : "replay files differ from the recorded tests";
+        findings.errors.push({ rule: 1, path: "partReplays", message: "partReplays: " + reason + "; restore the tested files or repeat the replay in a fresh handoff" });
+      }
+    }
+  }
+  return { file: abs, root, ledgerDir, text, ledger, findings, added };
 }
 
 function findingsOf(ledger: J, root: string, ledgerDir: string, tools: Tools): Findings {
@@ -641,8 +683,17 @@ function initFromCmd(part: string, rest: string[], tools: Tools, io: Io): number
   });
   const l = loadClean("init", from, tools);
   if (Array.isArray(l)) return fail(l);
-  const r = partOf(l.ledger, ids);
+  if (l.ledger.partSource !== undefined) return fail(["init: cannot create another part from " + from + "; use the main ledger"]);
+  const relativePart = path.relative(l.root, part).split(path.sep).join("/");
+  if (areaOf(relativePart, l.ledger.coverage) || areaOf(path.relative(l.root, l.file).split(path.sep).join("/"), l.ledger.coverage))
+    return fail(["init: put the ledger and parts outside the coverage areas so writing them cannot change the source snapshot"]);
+  const areas = l.ledger.coverage.map((c: J) => c.area);
+  const snapshot = (tools.sourceSnapshot ?? sourceSnapshot)(l.root, areas);
+  if ("error" in snapshot) return fail(["init: " + snapshot.error]);
+  const r = partOf(l.ledger, ids, snapshot.digest, snapshot.files);
   if ("errors" in r) return fail(r.errors);
+  const error = bindReplays(l.root, r.ledger);
+  if (error) return fail(["init: " + error]);
   fs.writeFileSync(path.resolve(part), JSON.stringify(r.ledger, null, 2) + "\n");
   io.out("init: wrote " + part + " with " + r.ledger.machines.map((m: J) => m.id).join(", ") + " from " + from + "; run ledger next " + part + "\n");
   return 0;
@@ -663,16 +714,24 @@ function mergeCmd(file: string, partNames: string[], tools: Tools, io: Io): numb
   const main = loadClean("merge", file, tools);
   if (Array.isArray(main)) problems.push(...main);
   const parts: { name: string; ledger: J }[] = [];
+  const added = new Set<string>();
   for (const p of new Set(partNames)) {
     const l = loadClean("merge", p, tools);
     if (Array.isArray(l)) problems.push(...l);
-    else parts.push({ name: p, ledger: l.ledger });
+    else {
+      parts.push({ name: p, ledger: l.ledger });
+      for (const name of l.added ?? []) added.add(name);
+    }
   }
   if (problems.length || Array.isArray(main)) return fail(problems);
   const r = mergeLedgers(file, main.ledger, parts);
   if ("clashes" in r) return fail(r.clashes);
   const f = findingsOf(r.ledger, main.root, main.ledgerDir, tools);
   if (f.errors.length) return fail([...f.errors.map((e) => "merge: the merged ledger: error (rule " + e.rule + ") " + e.message), "merge: the merged ledger would have " + f.errors.length + " errors"]);
+  // New files must be backed by a checked part replay, not just a path in FILE.
+  const tests = new Set(parts.flatMap((p) => [...replayPaths(p.ledger)]));
+  const extra = [...added].filter((name) => !tests.has(name));
+  if (extra.length) return fail(extra.map((name) => "merge: covered source has an unassigned new file: " + JSON.stringify(name)));
   main.ledger = r.ledger;
   save(main);
   io.out(r.lines.map((x) => x + "\n").join("") + "run ledger next " + file + "\n");
@@ -742,6 +801,8 @@ function setCmd(l: Loaded, rest: string[], tools: Tools, io: Io): number {
       return fail("the value is not JSON: " + (e as Error).message);
     }
   }
+  if (["partSource", "partFiles", "partReplays"].includes(steps[0])) return fail(steps[0] + " is managed by the ledger, not editable");
+  if (l.ledger.partSource !== undefined && steps[0] === "commit") return fail("a part keeps the main ledger's commit");
   const doc = JSON.parse(JSON.stringify(l.ledger));
   let at: any = doc;
   for (let i = 0; i < steps.length; i++) {
@@ -777,6 +838,17 @@ function setCmd(l: Loaded, rest: string[], tools: Tools, io: Io): number {
         else delete at[key];
       } else at[key] = value;
     } else at = at[key];
+  }
+  if (l.ledger.partSource !== undefined) {
+    if (Array.isArray(doc.questions) && doc.questions.some((q: J) => q?.answer != null))
+      return fail("a part cannot record owner answers; keep each answer null");
+    const areas = (ledger: J) => Array.isArray(ledger.coverage) && ledger.coverage.map((a: J) => a?.area).sort();
+    if (steps[0] === "coverage" && JSON.stringify(areas(doc)) !== JSON.stringify(areas(l.ledger)))
+      return fail("a part cannot change the coverage paths in its source snapshot; return new areas to the main audit");
+    if (steps[0] === "machines") {
+      const problem = bindReplays(l.root, doc);
+      if (problem) return fail(problem);
+    }
   }
   const text = JSON.stringify(doc, null, 2) + "\n";
   fs.writeFileSync(l.file, text);
@@ -863,6 +935,18 @@ export async function main(argv: string[], tools: Tools, io: Io): Promise<number
   if (notJson && cmd !== "check") {
     io.err("ledger " + cmd + " " + file + ": " + notJson.message.slice(3) + ". Do not write the ledger whole: change one part with ledger set\n");
     return cmd === "conform" ? 2 : 1;
+  }
+  if (l.ledger?.partSource !== undefined) {
+    if (l.added?.length) {
+      const tests = replayPaths(l.ledger);
+      for (const name of l.added) if (!tests.has(name))
+        l.findings.errors.push({ rule: 1, path: "partFiles", message: "partFiles: new file in covered source: " + JSON.stringify(name) + "; return the new area or record its replay" });
+    }
+    if (["answer", "pictures", "page", "report", "all"].includes(cmd))
+      return io.err(cmd + ": " + file + " is a part; run this on the main ledger only\n"), 1;
+    const mismatch = l.findings.errors.find((e) => e.path === "partSource" || e.path === "partReplays");
+    if (mismatch && ["set", "scaffold", "runs", "try"].includes(cmd))
+      return io.err(cmd + ": " + mismatch.message + "\n"), 1;
   }
   if (cmd === "set") return setCmd(l, rest, tools, io);
   if (cmd === "check") {

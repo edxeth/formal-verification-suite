@@ -7,7 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Implicit to explicit**: work alone by default. Read-only helpers can share a checkout. The [handoff instructions](skills/implicit-to-explicit/references/ledger.md#sharing-the-work) explain how to combine work from separate copies without requiring a particular tool or agent role.
+- **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without requesting their full instructions at startup. The [handoff instructions](skills/implicit-to-explicit/references/ledger.md#sharing-the-work) work without a particular tool or agent role.
+- **Ledger compatibility**: start fresh parts with `init --from` before merging. Parts now check covered source and returned replay files against snapshots and cannot supply owner answers. All audits, including older ones, reject missing replay and attempt files. Existing main ledgers need no format change.
 
 ## [0.2.0] - 2026-12-15
 
