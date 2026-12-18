@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking Changes
 
+- **Lean v4.37.1 only**: lean-check and statechart's Lean mode now run only Lean `v4.37.1`. A project whose `lean-check/lean/lean-toolchain` names `v4.37.0` or `v4.36.0` stops with exit 2 until it writes `leanprover/lean4:v4.37.1`. Refs: `a205168`
 - **Older part ledgers** can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
 - **Missing replay tests** now block every audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
 
