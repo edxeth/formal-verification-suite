@@ -2,7 +2,7 @@
 
 Clean. Closed proof resting on standard axioms at most (Classical.choice, Quot.sound, propext).
 
-File: `Clean.lean` · Module: `Clean` · Lean: `v4.37.0`
+File: `Clean.lean` · Module: `Clean` · Lean: `v4.37.1`
 Lemmas: 3 drawn of 3 · Proof blocks: 3 drawn of 3.
 
 ## Axioms

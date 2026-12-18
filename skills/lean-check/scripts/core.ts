@@ -448,11 +448,11 @@ ${arms}
  * The Lean versions lean-check runs, newest first. A project names one in lean-check/lean/lean-toolchain; elan runs that
  * one for every lean and lake started in that folder. Inspect.lean must compile and behave the same on each.
  */
-export const SUPPORTED_LEAN = ["4.37.0", "4.36.0"] as const;
+export const SUPPORTED_LEAN = ["4.37.1"] as const;
 
 /**
- * The version a lean-toolchain file names, when it is one of SUPPORTED_LEAN: `leanprover/lean4:v4.37.0`, `v4.37.0` or
- * `4.37.0` on its first line that is not empty. A channel (`stable`), a nightly, a release candidate or another
+ * The version a lean-toolchain file names, when it is one of SUPPORTED_LEAN: `leanprover/lean4:v4.37.1`, `v4.37.1` or
+ * `4.37.1` on its first line that is not empty. A channel (`stable`), a nightly, a release candidate or another
  * version is a setup error naming the file's text.
  */
 export function supportedToolchain(text: string, file: string): string {

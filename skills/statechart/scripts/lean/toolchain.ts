@@ -9,45 +9,24 @@ export type LeanRelease = {
 
 // The checksums are the sha256 digests GitHub lists for the release assets.
 export const SUPPORTED_RELEASES: Readonly<Record<string, LeanRelease>> = {
-  "v4.37.0": {
-    version: "v4.37.0",
+  "v4.37.1": {
+    version: "v4.37.1",
     assets: {
       darwin_aarch64: {
-        filename: "lean-4.37.0-darwin_aarch64.zip",
-        sha256: "22a9cc9e9455c02ffa94cbdc6ba4159a8e947785cb95772b536f84efd7337c1d",
+        filename: "lean-4.37.1-darwin_aarch64.zip",
+        sha256: "9a8b6e4ada5a92736a48dbb841fe7ce8a87a716adaa1b55cf84734e6c73f409d",
       },
       darwin_x86_64: {
-        filename: "lean-4.37.0-darwin.zip",
-        sha256: "98f08a2bbaee6cdc6c35e2987cf3f4621e5aeea1bff0c59b9e73ad5f304c235b",
+        filename: "lean-4.37.1-darwin.zip",
+        sha256: "eca187bcedcdd372d6c675cda394c6005b36194c7bcc3e4ecd5799b308e7f156",
       },
       linux_x86_64: {
-        filename: "lean-4.37.0-linux.zip",
-        sha256: "aba0baaef9b6d0bbf98a512ffc3c00eb0902a1c2ed51abf150a684b6d057f06f",
+        filename: "lean-4.37.1-linux.zip",
+        sha256: "989267d989e6fa830df3106dc5fccddc97abf63e3ad9e19e697f47df62e5094c",
       },
       linux_aarch64: {
-        filename: "lean-4.37.0-linux_aarch64.zip",
-        sha256: "5c81efcac349b67655a1d377f0031e860373e5cd242150b713cff2643603303c",
-      },
-    },
-  },
-  "v4.36.0": {
-    version: "v4.36.0",
-    assets: {
-      darwin_aarch64: {
-        filename: "lean-4.36.0-darwin_aarch64.zip",
-        sha256: "35ea8a8eba3d014feb16414610454322f6aad7679f8f0d9f09fb63754bb16e39",
-      },
-      darwin_x86_64: {
-        filename: "lean-4.36.0-darwin.zip",
-        sha256: "39d519550cc574ff8814f5a7d3da9bcc8fd8e27c37ac79ef75a23b66b18fa5e2",
-      },
-      linux_x86_64: {
-        filename: "lean-4.36.0-linux.zip",
-        sha256: "92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a",
-      },
-      linux_aarch64: {
-        filename: "lean-4.36.0-linux_aarch64.zip",
-        sha256: "3f738f79418929e215b69661c7cc34dba193ee1db648cb9b5020efbd9118bab6",
+        filename: "lean-4.37.1-linux_aarch64.zip",
+        sha256: "8cb24d17a0aeab2d3d81b2113e31775e5130a5b0da61afd6f1f1675371ca2f21",
       },
     },
   },

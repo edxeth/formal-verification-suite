@@ -1,6 +1,6 @@
 # ctor-idx
 
-Lean v4.36.0 and v4.37.0 give an inductive `T` with 2 or more constructors a `T.ctorIdx` with
+Lean v4.37.1 gives an inductive `T` with 2 or more constructors a `T.ctorIdx` with
 `@[implemented_by T.ctorIdx._impl]`, and a derived `DecidableEq` or `BEq` reaches it. Before the fork took upstream's
 `generatedCtorIdx` (pi-pstack 41a969c), `check` reported that pair as an implemented_by finding. Read by the
 `ctor-idx-*` cases of `test/lean-check/e2e.sh`: each copies one folder's modules into the example's

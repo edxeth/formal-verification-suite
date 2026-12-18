@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { SUPPORTED_LEAN } from "../lean/ir.ts";
 import { compileLean } from "../lean/pipeline.ts";
 import { extractFacts, extractFactsBatch } from "../lean/run.ts";
 
@@ -13,17 +14,8 @@ const corpus = path.join(here, "lean-corpus");
 const entryTs = path.join(here, "../statechart.ts");
 const read = (file: string) => fs.readFileSync(file, "utf8");
 const skipLive = !process.env.LEAN_SYSROOT;
-// The version LEAN_SYSROOT holds. The corpus records v4.37.0's output; a case whose output differs on another supported
-// version keeps that version's file in <case>/<version>/ (v4.36.0: the version line, and no Classical.choice under omega).
-const liveVersion = skipLive
-  ? ""
-  : `v${/version (\d+\.\d+\.\d+)/.exec(
-      spawnSync(path.join(process.env.LEAN_SYSROOT ?? "", "bin", "lean"), ["--version"], { encoding: "utf8" }).stdout,
-    )?.[1]}`;
-const recorded = (dir: string, file: string) => {
-  const own = path.join(dir, liveVersion, file);
-  return read(fs.existsSync(own) ? own : path.join(dir, file));
-};
+// The corpus records the output of the one supported Lean version, which LEAN_SYSROOT must hold.
+const recorded = (dir: string, file: string) => read(path.join(dir, file));
 
 function runLiveCli(file: string, theorem: string, out: string) {
   return spawnSync(process.execPath, [entryTs, file, theorem, "--out", out], {
@@ -224,13 +216,13 @@ test(
         path.join(baseDir, "lakefile.lean"),
         "import Lake\nopen Lake DSL\npackage basePkg where\n@[default_target]\nlean_lib BaseLib\n",
       );
-      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), `leanprover/lean4:${liveVersion}\n`);
+      fs.writeFileSync(path.join(baseDir, "lean-toolchain"), `leanprover/lean4:${SUPPORTED_LEAN}\n`);
       fs.writeFileSync(path.join(baseDir, "BaseLib.lean"), "theorem baseBad : 1 = 2 := by sorry\n");
       fs.writeFileSync(
         path.join(extDir, "lakefile.lean"),
         'import Lake\nopen Lake DSL\npackage extPkg where\nrequire basePkg from "../base-pkg"\n@[default_target]\nlean_lib ExtLib\n',
       );
-      fs.writeFileSync(path.join(extDir, "lean-toolchain"), `leanprover/lean4:${liveVersion}\n`);
+      fs.writeFileSync(path.join(extDir, "lean-toolchain"), `leanprover/lean4:${SUPPORTED_LEAN}\n`);
       const extFile = path.join(extDir, "ExtLib.lean");
       fs.writeFileSync(extFile, "import BaseLib\ntheorem ext : 1 = 2 := by exact baseBad\n");
 

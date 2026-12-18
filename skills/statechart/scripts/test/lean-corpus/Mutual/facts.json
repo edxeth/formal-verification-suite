@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "lean": "v4.37.0",
+  "lean": "v4.37.1",
   "file": "Mutual.lean",
   "module": "Mutual",
   "target": "Mutual.main",

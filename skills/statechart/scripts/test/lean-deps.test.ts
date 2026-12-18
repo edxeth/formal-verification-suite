@@ -311,24 +311,18 @@ test("parseFacts rejects wrong format version and malformed fields", () => {
   );
 });
 
-test("toolchain parser accepts v4.37.0 and v4.36.0 and rejects unsupported pins", () => {
+test("toolchain parser accepts only v4.37.1 and rejects unsupported pins", () => {
   assert.equal(parseLeanToolchain("leanprover/lean4:v4.34.1\n"), "v4.34.1");
-  assert.equal(parseLeanToolchain("4.36.0\n"), "v4.36.0");
-  assert.equal(parseLeanToolchain("leanprover/lean4:v4.37.0\n"), "v4.37.0");
-  assert.equal(assertSupportedLean("v4.37.0"), "v4.37.0");
-  assert.equal(assertSupportedLean("v4.36.0"), "v4.36.0");
-  for (const v of ["v4.32.2", "v4.34.1", "v4.35.0", "v4.36.0-rc1", "v4.37.0-rc1", "v4.38.0"])
-    assert.throws(() => assertSupportedLean(v), /Unsupported Lean toolchain/);
-  assert.equal(miseLeanTool({ version: "v4.34.1", platform: "linux_x86_64" }), undefined);
-  // The digest GitHub lists for lean-4.36.0-linux.zip.
-  const tool436 = miseLeanTool({ version: "v4.36.0", platform: "linux_x86_64" });
+  assert.equal(parseLeanToolchain("4.37.1\n"), "v4.37.1");
+  assert.equal(parseLeanToolchain("leanprover/lean4:v4.37.1\n"), "v4.37.1");
+  assert.equal(assertSupportedLean("v4.37.1"), "v4.37.1");
+  for (const v of ["v4.32.2", "v4.34.1", "v4.35.0", "v4.36.0", "v4.37.0", "v4.37.1-rc1", "v4.37.2", "v4.38.0"])
+    assert.throws(() => assertSupportedLean(v), /Unsupported Lean toolchain .*supports only v4\.37\.1\./);
+  for (const v of ["v4.34.1", "v4.36.0", "v4.37.0"])
+    assert.equal(miseLeanTool({ version: v, platform: "linux_x86_64" }), undefined);
+  // The digest GitHub lists for lean-4.37.1-linux.zip (sha256sum of the downloaded file agrees).
   assert.equal(
-    tool436,
-    "http:lean[url=https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.zip,checksum=sha256:92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a]@4.36.0",
-  );
-  // The digest GitHub lists for lean-4.37.0-linux.zip (sha256sum of the downloaded file agrees).
-  assert.equal(
-    miseLeanTool({ version: "v4.37.0", platform: "linux_x86_64" }),
-    "http:lean[url=https://github.com/leanprover/lean4/releases/download/v4.37.0/lean-4.37.0-linux.zip,checksum=sha256:aba0baaef9b6d0bbf98a512ffc3c00eb0902a1c2ed51abf150a684b6d057f06f]@4.37.0",
+    miseLeanTool({ version: "v4.37.1", platform: "linux_x86_64" }),
+    "http:lean[url=https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.zip,checksum=sha256:989267d989e6fa830df3106dc5fccddc97abf63e3ad9e19e697f47df62e5094c]@4.37.1",
   );
 });

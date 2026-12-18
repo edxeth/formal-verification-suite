@@ -60,7 +60,7 @@ def notToolchain (env : Environment) (tc : NameSet) (n : Name) : Bool :=
 
 /-- Constants the type or value of a constant names, plus an inductive type's constructors. -/
 def usedBy (ci : ConstantInfo) (proofs := false) : Array Name :=
-  -- `value?` gives a theorem's proof and an opaque's value only with `allowOpaque` (Lean v4.36.0).
+  -- `value?` gives a theorem's proof and an opaque's value only with `allowOpaque` (Lean v4.37.1).
   let used := ci.type.getUsedConstants ++ (ci.value? (allowOpaque := proofs) |>.map (·.getUsedConstants) |>.getD #[])
   match ci with
   | .inductInfo v => used ++ v.ctors.toArray
@@ -381,7 +381,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- Theorems declared in the spec module, private and `_`-named ones too, in declaration order. A theorem Lean made
   -- itself (an equation lemma, an abstracted proof) has no declaration range of its own and is left out.
   let mut thms : Array (Name × ConstantInfo × Nat × Nat) := #[]
-  -- `fold`, which both Lean versions give `map₁` (v4.37.0's ImportedConsts has no `toList`).
+  -- `fold`, because Lean v4.37.1's ImportedConsts (`map₁`) has no `toList`.
   for (n, ci) in env.constants.map₁.fold (init := #[]) fun acc n ci => acc.push (n, ci) do
     if moduleOf env n == some spec && ci matches .thmInfo _ then
       if let some r ← run (findDeclarationRangesCore? n) then

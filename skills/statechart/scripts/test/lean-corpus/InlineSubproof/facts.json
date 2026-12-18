@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "lean": "v4.37.0",
+  "lean": "v4.37.1",
   "file": "InlineSubproof.lean",
   "module": "InlineSubproof",
   "target": "InlineSubproof.main",

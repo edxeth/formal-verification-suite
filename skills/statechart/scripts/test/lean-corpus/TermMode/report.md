@@ -2,7 +2,7 @@
 
 Clean. Closed proof resting on standard axioms at most (Classical.choice, Quot.sound, propext).
 
-File: `TermMode.lean` · Module: `TermMode` · Lean: `v4.37.0`
+File: `TermMode.lean` · Module: `TermMode` · Lean: `v4.37.1`
 Lemmas: 2 drawn of 2.
 
 ## Axioms

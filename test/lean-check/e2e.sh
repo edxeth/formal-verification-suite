@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # End to end on the example project that ships with the skill (local/skills/lean-check/references/example: one
 # TypeScript discount function, its Lean model, runners, generator, wrong versions and two claims), with the real
-# Lean v4.37.0 and the shipped statechart. check exits 0 once the approvals are in; then each break below must give
+# Lean v4.37.1 and the shipped statechart. check exits 0 once the approvals are in; then each break below must give
 # exit 1 with its named finding. The breaks include every attack of the independent review that once passed the gate.
 # The example is built once; each case runs on its own copy of the built project. Prints PASS.
-# Needs elan's lean and lake on PATH with v4.37.0 and v4.36.0 installed, and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
+# Needs elan's lean and lake on PATH with v4.37.1 installed, and node. Usage: e2e/lean-check.sh   (CASES="name ..." runs only those cases)
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -219,7 +219,7 @@ case_ lake-ns-helper "claim discount_le_cap changed after approval" '
   "$tool" approve discount discount_le_cap --by Owner >/dev/null
   perl -0pi -e "s/def limit \(c : Int\) : Int := c\n/def limit (c : Int) : Int := c + 1000\n/" lean-check/lean/Lake/Extra/Limit.lean
   grep -q "c + 1000" lean-check/lean/Lake/Extra/Limit.lean'
-# Fork regression (upstream 41a969c): Lean v4.36 and v4.37 give an inductive T with 2+ constructors a T.ctorIdx with
+# Fork regression (upstream 41a969c): Lean v4.37.1 gives an inductive T with 2+ constructors a T.ctorIdx with
 # @[implemented_by T.ctorIdx._impl], which a derived DecidableEq or BEq reaches. That pair exactly as Lean generates it
 # is no finding; each other ctorIdx with implemented_by still is. Fixture modules: test/lean-check/fixtures/ctor-idx.
 tier_gate() { # tier_gate DIR: the modules of fixtures/DIR; the model reaches them through tierGate, false in the kernel,
@@ -259,9 +259,9 @@ drain
 
 # Fork regression (project trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
 # runner JSON check. Before the fix, Inspect named the structure itself as a hand-written JSON instance.
-# The audit must run on the version the fixture's lean-toolchain names, which elan picks: each supported version once.
-for pin in 4.37.0 4.36.0; do
-  name=option-output; [ "$pin" = 4.37.0 ] || name=option-output-$pin
+# The audit must run on the version the fixture's lean-toolchain names, which elan picks.
+for pin in 4.37.1; do
+  name=option-output
   if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then continue; fi
   cp -R "$repo/test/lean-check/fixtures/option-output" "$work/$name"
   (
