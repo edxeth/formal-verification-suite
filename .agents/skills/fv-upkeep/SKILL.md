@@ -13,7 +13,7 @@ Compare npm's latest release with the fallback everystate (`~/.local/share/every
 
 An upgrade first checks the integrity-checked npm binary as a candidate with `statechart-everystate-check <candidate>`; only when that ends `ok` does the candidate replace the fallback, and then the check runs once more without an argument and must end `ok`, else the old binary returns. Nothing in this repository changes for an upgrade.
 
-Repositories keep their own pins. Every run, compare each repository pin (`~/projects/*/package.json`) with the changelog: a pin older than a release that fixed a wrong result is **affected**, even when the fallback needs no upgrade. Report affected pins first, with the fix that matters, and how to bring one up (the pin bump, that repository's lockfile rules, and its model check, where the real configuration passes and every broken variant fails).
+Repositories keep their own pins. Every run, compare each repository pin (`~/projects/*/package.json`) with the changelog: a pin older than a release that fixed a wrong result is **affected**, even when the fallback needs no upgrade. List each affected repository under "Other repositories" (see Close).
 
 ## maintain-formal-verification-skill
 
@@ -33,7 +33,7 @@ Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `b
 
 ## Lean
 
-lean-check and statechart's Lean mode run the Lean versions they list (`SUPPORTED_LEAN` in `skills/lean-check/scripts/core.ts`; `SUPPORTED_LEANS` in `skills/statechart/scripts/lean/ir.ts`, with each release's asset checksums, GitHub's sha256 digests, in `toolchain.ts`); a project picks one in its `lean-toolchain`, and elan runs it. Every run, compare the latest stable Lean release with that list and report a newer one. Adding it, and installing it (`elan toolchain install leanprover/lean4:vX.Y.Z`, never a change of elan's default), is the owner's decision: hold. An addition keeps the previous version in the list until every project that runs lean-check (`~/projects/*/lean-check/lean/lean-toolchain`) has moved, moves the example, the fixtures and statechart's Lean corpus to the new version, and is done when `bun run test` passes, `bash test/lean-check/e2e.sh` ends `PASS` and statechart's `test/lean-live.test.ts` passes with `LEAN_SYSROOT` set to the new toolchain. A project that moves runs `lean-check check` on the new version; an approved claim whose statement Lean prints differently shows "changed after approval", and only the owner approves it again.
+lean-check and statechart's Lean mode run the Lean versions they list (`SUPPORTED_LEAN` in `skills/lean-check/scripts/core.ts`; `SUPPORTED_LEANS` in `skills/statechart/scripts/lean/ir.ts`, with each release's asset checksums, GitHub's sha256 digests, in `toolchain.ts`); a project picks one in its `lean-toolchain`, and elan runs it. Every run, compare the latest stable Lean release with that list and report a newer one. Adding it, and installing it (`elan toolchain install leanprover/lean4:vX.Y.Z`, never a change of elan's default), is the owner's decision: hold. The list holds one version (owner, 2026-12-18): an addition replaces the old one, moves the example, the fixtures and statechart's Lean corpus to the new version, and is done when `bun run test` passes, `bash test/lean-check/e2e.sh` ends `PASS` and statechart's `test/lean-live.test.ts` passes with `LEAN_SYSROOT` set to the new toolchain. Every run, list each project whose `~/projects/*/lean-check/lean/lean-toolchain` names another version under "Other repositories".
 
 ## implicit-to-explicit
 
@@ -41,4 +41,10 @@ Compare upstream (`upstreamPath` and `upstreamTests` in `upstream.json`) with `b
 
 ## Close
 
+Never change another repository, not even in a worktree: the owner updates them with their own agents.
+
 Record each updated skill in `upstream.json` and commit it on its own. Report one plain line per part: what changed upstream, what you did, and the check with its result. Then put each held decision as a question the owner can answer without reading the change.
+
+End with "Other repositories": each repository that is behind, and for it one prompt in a fenced Markdown block that the owner pastes to an agent working there. The agent knows nothing of this run, so the prompt says in plain words what is behind and why it matters (the fix, or the Lean version this setup now runs, which refuses any other), what to change, and when it is done:
+- everystate: the pin, under that repository's own lockfile rules; done when each model check passes, with the real configuration clean and every broken variant failing. A verdict that changes is a finding to report, never a model to edit.
+- Lean: `lean-toolchain`, any Lean the repository installs itself, and any copy of lean-check or statechart it keeps (refreshed from `/home/devkit/projects/formal-verification` as its own notes say); done when `lean-check check` passes. A claim shown "changed after approval" goes to the owner, who alone approves it again.
