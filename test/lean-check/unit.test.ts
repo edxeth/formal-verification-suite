@@ -623,7 +623,7 @@ exit $code
     // (../bin/lake-lean names another one; ../bin/lake-env-fail stands for a Lake that finds none).
     "  --dir) if [ -f \"$(dirname \"$0\")/lake-env-fail\" ]; then echo 'error: could not detect a Lean installation' >&2; exit 1; fi",
     "         echo \"LEAN=$(cat \"$(dirname \"$0\")/lake-lean\" 2>/dev/null || echo \"$(dirname \"$0\")/lean\")\" ;;",
-    "  env) cat inspect.json ;;",
+    "  env) cat inspect.json; if [ -f after-inspect ]; then cat after-inspect >> N/S.lean; fi ;;",
     // lake exe RUNNER [WRONG]: the model (factor in ./factor, default 2) or a wrong version's Lean function (./factor-WRONG).
     "  exe) shift; shift; if [ -f MODEL_BAD ]; then cat >/dev/null; for i in 1 2 3 4 5 6 7; do echo '{nope'; done; exit 0; fi",
     "       f=factor${1:+-$1}; k=$(cat \"$f\" 2>/dev/null || echo 2); exec node ../../runner.mjs \"$k\" ;;",
@@ -875,12 +875,52 @@ describe("check (end to end with stand-ins)", () => {
       }
     });
 
+    for (const args of [["check"], ["audit", "f"]]) {
+      for (const cached of [false, true]) {
+        test(`${args[0]} refuses a theorem added after inspection with ${cached ? "cached" : "fresh"} verdicts`, SPAWNS, () => {
+          const p = cached ? audited() : ready();
+          p.write("lean-check/lean/after-inspect", "theorem unapproved : True := trivial\n");
+          const r = p.run(...args);
+          expect(r.code).toBe(2);
+          expect(r.out).toContain("Lean sources changed");
+          expect(r.out).not.toContain("verdicts reused");
+          expect(p.runs()).toBe(3);
+          if (!cached) {
+            expect(existsSync(join(p.dir, "lean-check/audit/f/verdicts.json"))).toBe(false);
+            expect(existsSync(join(p.base, "cache/lean-check/audit"))).toBe(false);
+          }
+        });
+      }
+    }
+
+    test("a final setup refusal publishes neither fresh nor restored reports after a source edit", SPAWNS, () => {
+      const p = audited();
+      rmSync(join(p.dir, "lean-check/audit"), { recursive: true });
+      p.facts((x) => { x.theorems[0].key = "different"; });
+      p.write("lean-check/lean/N/lean-toolchain", "leanprover/lean4:v4.37.1\n");
+      cpSync(join(import.meta.dir, "fixtures/refuse-after-inspect.sh"), join(p.base, "statechart-during"));
+      const r = p.run("check");
+      expect(p.runs()).toBe(4); // One fresh theorem, two in the per-user store.
+      expect(r.code).toBe(2);
+      expect(r.out).toContain("statechart's setup refused");
+      expect(r.out).not.toContain("verdicts reused");
+      expect(existsSync(join(p.dir, "lean-check/audit"))).toBe(false);
+    });
+
+    test("a cached check refuses an edit that prevents the final source comparison", SPAWNS, () => {
+      const p = audited();
+      const gen = readFileSync(join(p.dir, "gen.mjs"), "utf8");
+      p.write("gen.mjs", gen + 'import { writeFileSync } from "node:fs"; writeFileSync("lean-check/lean/lakefile.lean", "import Lake");\n');
+      expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("lakefile.lean exists") });
+      expect(p.runs()).toBe(3);
+    });
+
     // Fable review F5: a module edited while the audit runs is audited in its new state, so nothing is kept under a key.
     test("a Lean file edited while statechart runs keeps no verdict: the next check audits again", SPAWNS, () => {
       const p = ready();
       p.write("lean-check/lean/N/Other.lean", "-- a module beside the spec\n");
       writeFileSync(join(p.base, "statechart-touch"), "");
-      expect(p.run("check").code).toBe(0);
+      expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("Lean sources changed") });
       expect(p.runs()).toBe(3);
       rmSync(join(p.base, "statechart-touch"));
       expect(p.run("check").out).not.toContain("verdicts reused");

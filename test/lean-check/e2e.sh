@@ -102,6 +102,8 @@ case_ lemma-proved-after-finding "check: everything holds" \
 # Theorem names that differ only in characters a folder name cannot hold (fable review F4): audited, each its own.
 case_ similar-names "check: everything holds" \
   "perl -0pi -e \"s/end Checks.Discount\\n/theorem aux₁_witness : True := trivial\\n\\ntheorem aux₂_witness : (1 : Nat) = 1 := rfl\\n\\ntheorem prime'_witness : True := trivial\\n\\ntheorem prime''_witness : True := trivial\\n\\nend Checks.Discount\\n/\" $S; grep -q \"prime''_witness\" $S" 0
+case_ theorem-after-inspect "Lean sources changed" \
+  'cat "$repo/test/lean-check/fixtures/add-theorem.mjs" >> lean-check/discount/gen.mjs' 2
 case_ changed-source "source lines src/discount.ts:4-10 changed since pin" \
   "sed -i.bak 's/raw > capCents ? capCents : raw/raw >= capCents ? capCents : raw/' src/discount.ts"
 # Both claims still hold for this model (they say nothing about the value above the cap): only the comparison sees it.
@@ -457,7 +459,7 @@ if [ -z "${CASES:-}" ] || [[ " $CASES " == *" $name "* ]]; then
     code=0
     out=$(PATH="$work/$name.bin:$PATH" "$tool" audit discount 2>&1) || code=$?
     if [ "$code" -ne 2 ] || ! grep -q "lean-check/lean changed during the audit: .*lean-check/lean/lakefile.lean exists" <<<"$out" \
-      || grep -q '"key": "[0-9a-f]' lean-check/audit/discount/verdicts.json || [ -n "$(ls -A "$XDG_CACHE_HOME/lean-check/audit" 2>/dev/null)" ]; then
+      || ! diff -r "$work/base/lean-check/audit" lean-check/audit || [ -n "$(ls -A "$XDG_CACHE_HOME/lean-check/audit" 2>/dev/null)" ]; then
       printf '%s\n' "$out" >&2; echo "FAIL $name: wanted exit 2, the lakefile refusal and nothing kept, got exit $code" >&2; exit 1
     fi
     rm -rf lean-check/lean/lakefile.lean alt

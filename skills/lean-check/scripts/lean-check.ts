@@ -645,12 +645,7 @@ async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<Lea
       if (e instanceof SetupError) throw e;
     }
   }
-  const names = f.theorems.map((th) => shortName(th.name));
-  fsDo("make audit folder", outDir, () => {
-    fs.mkdirSync(outDir, { recursive: true });
-    // A theorem that is gone takes its files with it.
-    for (const e of fs.readdirSync(outDir, { withFileTypes: true })) if (e.isDirectory() && !names.includes(e.name)) fs.rmSync(join(outDir, e.name), { recursive: true, force: true });
-  });
+  const restore: string[] = [];
   const verdicts: Record<string, Verdict & { key: string }> = {};
   const fresh: LeanTheorem[] = [];
   for (const th of f.theorems) {
@@ -659,7 +654,7 @@ async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<Lea
     const mine = stored[s] as { key?: unknown } | undefined;
     const here = mine?.key === key && isKept(mine) && fs.existsSync(join(outDir, s, "report.md")) ? { verdict: mine.verdict, detail: mine.detail } : undefined;
     const kept = here ?? readStored(join(storeDir(), key));
-    if (kept && !here) copyAudit(join(storeDir(), key), join(outDir, s));
+    if (kept && !here) restore.push(s);
     if (kept) verdicts[s] = { ...kept, key };
     else fresh.push(th);
   }
@@ -667,26 +662,40 @@ async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<Lea
   const tmp = fsDo("make temporary folder", tmpdir(), () => fs.mkdtempSync(join(tmpdir(), "lean-check-audit-")));
   try {
     const results = statechartRun(t, fresh, tmp);
-    // A Lean source edited after inspect read it (during compare or statechart's run), or a Lean that changed while
-    // statechart ran: the verdicts belong to neither state, so none is kept under a key.
+    // Inspect's list can be incomplete even when every theorem has a cached verdict.
+    // Recheck the whole target before restoring or publishing any of its reports.
     const after = fresh.length > 0 ? await leanRun(t) : lean;
-    // Review F16 of 2026-12-18, round 3: statechart's setup refuses the spec now, so its verdict is not shown either.
-    // Review F18 of 2026-12-19, round 4: nor when lean-check/lean fails the lakefile checks made before the build.
-    let refused = "refused" in after ? `statechart's setup refused the spec after the audit: ${after.refused}` : "";
-    let sources = "";
-    try { runnerOf(t); sources = leanSources(); } catch (e) {
+    const problems: string[] = [];
+    if ("refused" in after) problems.push(`statechart's setup refused the spec after the audit: ${after.refused}`);
+    try {
+      runnerOf(t);
+      const sources = leanSources();
+      if (readText("read spec", specPath) !== f.specText || sources !== f.sources) {
+        problems.push("Lean sources changed during verification; rerun after saving your edits");
+      }
+    } catch (e) {
       if (!(e instanceof SetupError)) throw e;
-      refused ||= `lean-check/lean changed during the audit: ${e.message}`;
+      problems.push(`lean-check/lean changed during the audit: ${e.message}`);
     }
-    const same = !refused && readText("read spec", specPath) === f.specText && sources === f.sources && "identity" in after && after.identity === lean.identity;
+    if (problems.length) {
+      // Keep statechart's own diagnostic when its run and the final setup check both failed.
+      for (const { verdict } of results.values()) if (verdict.verdict === "error") problems.push(verdict.detail);
+      throw new SetupError(`${name}: ${[...new Set(problems)].join("\n")}`);
+    }
+    const sameToolchain = "identity" in after && after.identity === lean.identity;
+    const names = f.theorems.map((th) => shortName(th.name));
+    fsDo("make audit folder", outDir, () => {
+      fs.mkdirSync(outDir, { recursive: true });
+      // A theorem that is gone takes its files with it.
+      for (const e of fs.readdirSync(outDir, { withFileTypes: true })) if (e.isDirectory() && !names.includes(e.name)) fs.rmSync(join(outDir, e.name), { recursive: true, force: true });
+    });
+    for (const s of restore) copyAudit(join(storeDir(), verdicts[s].key), join(outDir, s));
     for (const th of fresh) {
       const s = shortName(th.name);
       const r = results.get(th.name) as AuditRun;
       copyAudit(r.dir, join(outDir, s));
-      verdicts[s] = refused && r.verdict.verdict !== "error"
-        ? { verdict: "error", detail: refused, key: "" }
-        : { ...r.verdict, key: same && r.verdict.verdict !== "error" ? (keys.get(th.name) as string) : "" };
-      if (same && isKept(r.verdict)) store(keys.get(th.name) as string, r.dir, r.verdict);
+      verdicts[s] = { ...r.verdict, key: sameToolchain && r.verdict.verdict !== "error" ? (keys.get(th.name) as string) : "" };
+      if (sameToolchain && isKept(r.verdict)) store(keys.get(th.name) as string, r.dir, r.verdict);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
