@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking Changes
 
+- **Runtimes**: `scripts/statechart` and `scripts/lean-check` run on Node (22.18 to 22.x, 23.6 or later) or Bun 1.4.3 or later; Deno is no longer offered. A `node` that fails to start, a `BUN_*` variable other than `BUN_INSTALL` or `BUN_OPTIONS=--no-env-file`, a `NODE_OPTIONS` entry outside a short list, or an argument such as `--env-file` stops the tool with exit 2. With no usable runtime the exit is 2 (it was 127). Refs: `6f9bf21`
 - **Lean v4.37.1 only**: lean-check and statechart's Lean mode now run only Lean `v4.37.1`. A project whose `lean-check/lean/lean-toolchain` names `v4.37.0` or `v4.36.0` stops with exit 2 until it writes `leanprover/lean4:v4.37.1`. Refs: `a205168`
 - **Older part ledgers** can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
 - **Missing replay tests** now block every audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
@@ -16,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without loading their full instructions at startup.
 
 ### Fixed
+
+#### Lean checks no longer pass without checking on Lean v4.37.1
+Refs: `6f9bf21`
+
+Fixed false passes in lean-check and statechart's Lean mode: a pin in a subfolder or behind a link, elan overrides, a Lake or Lean other than the pinned one, settings such as `LEAN_GITHASH`, an extra lakefile, and saved audit verdicts made with another Lean or Lake could all end with "everything holds". Each now stops with exit 2 and names the cause, and saved verdicts are tied to the Lean and Lake programs that produced them. Not covered: files changed by another program while a check runs; rerun after such edits. An unchanged `check` takes about 0.2 s longer.
 
 #### Check the evidence before combining audits
 Refs: `907c46e`, `67182d4`
