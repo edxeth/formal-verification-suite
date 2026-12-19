@@ -30,6 +30,12 @@ Exit code: 0 when every rule holds or every proof is clean, 1 when a rule breaks
 an audit finding (sorry, error, open goal, native computation, or non-standard axiom), 2 on
 tool/check error, 130 or 143 on SIGINT or SIGTERM. Only exits 0 and 1 write output.`;
 
+// Fork (reviews of 2026-12-18): started by launch.mjs, which tells these codes from a runtime's own exit 1 and
+// turns them back into 0, 1 and 2. Children do not inherit the mark.
+const launched = process.env.STATECHART_LAUNCHER === "1";
+delete process.env.STATECHART_LAUNCHER;
+const exit = (code: number): never => process.exit(launched && code >= 0 && code <= 2 ? 100 + code : code);
+
 let stop: NodeJS.Signals | undefined;
 const stopped = new Promise<void>((resolve) => {
   for (const name of ["SIGINT", "SIGTERM"] as const)
@@ -100,7 +106,7 @@ try {
   }
 } catch (error) {
   console.error(`${messageOf(error)}\n\n${USAGE}`);
-  process.exit(2);
+  exit(2);
 }
 
 const codeOf = (error: unknown) =>
@@ -109,11 +115,7 @@ const codeOf = (error: unknown) =>
 try {
   if (command.mode === "tla" && !fs.existsSync(command.configFile))
     throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
-  if (
-    command.mode === "lean" &&
-    !process.env.STATECHART_LEAN_REPLAY &&
-    !fs.existsSync(command.leanFile)
-  )
+  if (command.mode === "lean" && !fs.existsSync(command.leanFile))
     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
   if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
     throw new Error(`Cannot find the view file ${command.viewFile}.`);
@@ -234,8 +236,8 @@ try {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     janitor?.kill("SIGKILL");
   }
-  process.exit(exitCode);
+  exit(exitCode);
 } catch (error) {
   console.error(messageOf(error));
-  process.exit(2);
+  exit(2);
 }

@@ -3,13 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseFacts } from "./frontends/facts.ts";
-import { type Facts, shortName, SUPPORTED_LEAN, SUPPORTED_LEANS } from "./ir.ts";
-import {
-  assertSupportedLean,
-  miseLeanTool,
-  parseLeanToolchain,
-  platformKeyOf,
-} from "./toolchain.ts";
+import { type Facts, SUPPORTED_LEAN, SUPPORTED_LEANS } from "./ir.ts";
+import { checkLeanSetup, type LeanSetup } from "./setup.ts";
+import { assertSupportedLean, miseLeanTool, platformKeyOf } from "./toolchain.ts";
 
 type SpawnResult = {
   status: number | null;
@@ -96,35 +92,15 @@ function runChild(input: RunChildInput): Promise<SpawnResult> {
   });
 }
 
-type PackageRoot = {
-  dir: string;
-  hasLakefile: boolean;
-  toolchainFile: string | undefined;
-};
-
-export function findPackageRoot(leanFile: string): PackageRoot {
-  const start = path.dirname(path.resolve(leanFile));
-  let cur = start;
-  let toolchainFile: string | undefined;
-  for (;;) {
-    const tc = path.join(cur, "lean-toolchain");
-    if (!toolchainFile && fs.existsSync(tc)) toolchainFile = tc;
-    if (
-      fs.existsSync(path.join(cur, "lakefile.lean")) ||
-      fs.existsSync(path.join(cur, "lakefile.toml"))
-    ) {
-      return { dir: cur, hasLakefile: true, toolchainFile };
-    }
-    const parent = path.dirname(cur);
-    if (parent === cur) return { dir: start, hasLakefile: false, toolchainFile };
-    cur = parent;
-  }
-}
-
 type Toolchain = {
+  /** The Lean program that runs Extract.lean: an absolute path. */
   lean: string;
+  /** Its `--version` output. */
+  version: string;
   lake: string;
   env: NodeJS.ProcessEnv;
+  /** Where statechart found it, for messages. */
+  source: string;
 };
 
 function binName(name: string): string {
@@ -149,7 +125,7 @@ async function verifyLeanVersion(input: {
   wanted: readonly string[];
   source: string;
   signal: AbortSignal | undefined;
-}): Promise<void> {
+}): Promise<string> {
   const probe = await runChild({
     file: input.lean,
     args: ["--version"],
@@ -168,6 +144,7 @@ async function verifyLeanVersion(input: {
       `${input.source} is Lean ${found ?? "unknown"}, but statechart requires ${input.wanted.join(" or ")}.`,
     );
   }
+  return probe.stdout.trim();
 }
 
 async function resolveToolchain(input: {
@@ -179,33 +156,40 @@ async function resolveToolchain(input: {
   // install fetches the newest.
   const wanted: readonly string[] = input.pinnedVersion ? [assertSupportedLean(input.pinnedVersion)] : SUPPORTED_LEANS;
   const fetched = input.pinnedVersion ?? SUPPORTED_LEAN;
-  const sysroot = process.env.LEAN_SYSROOT;
-  if (sysroot) {
+  const named = process.env.LEAN_SYSROOT;
+  if (named) {
+    // Fork (review F3 of 2026-12-18, final round): a relative LEAN_SYSROOT is resolved once, in statechart's working
+    // folder, for lean, lake, PATH and the LEAN_SYSROOT that Lake reads, all of which run in the package root.
+    const sysroot = path.resolve(named);
     const binDir = path.join(sysroot, "bin");
     const lean = path.join(binDir, binName("lean"));
     const lake = path.join(binDir, binName("lake"));
     if (!fs.existsSync(lean) || !fs.existsSync(lake)) {
-      throw new Error(`LEAN_SYSROOT=${sysroot} is missing bin/lean or bin/lake.`);
+      throw new Error(`LEAN_SYSROOT=${named} is missing bin/lean or bin/lake.`);
     }
-    const env = withBinDir(binDir, process.env);
-    await verifyLeanVersion({
+    const env = withBinDir(binDir, { ...process.env, LEAN_SYSROOT: sysroot });
+    const version = await verifyLeanVersion({
       lean,
       env,
       cwd: input.pkgDir,
       wanted,
-      source: `LEAN_SYSROOT=${sysroot}`,
+      source: `LEAN_SYSROOT=${named}`,
       signal: input.signal,
     });
-    return { lean, lake, env };
+    return { lean, version, lake, env, source: `LEAN_SYSROOT=${named}` };
   }
 
-  const probe = await runChild({
-    file: "lean",
-    args: ["--version"],
-    cwd: input.pkgDir,
-    env: process.env,
-    signal: input.signal,
-  });
+  // Fork (review F4 of 2026-12-18): the lean on PATH is often elan's proxy, which runs whichever toolchain it picks.
+  // statechart runs the Lean program in the folder that lean names with --print-prefix, so that the program it runs
+  // is one file, which lean-check identifies for its audit key. The same holds for the lake in that folder (review F9 of
+  // 2026-12-18, final round): lake setup-file decides which .olean files the imports come from.
+  const probeOnPath = (file: string, args: string[]) =>
+    runChild({ file, args, cwd: input.pkgDir, env: process.env, signal: input.signal });
+  const [probe, prefixProbe, lakeProbe] = await Promise.all([
+    probeOnPath("lean", ["--version"]),
+    probeOnPath("lean", ["--print-prefix"]),
+    probeOnPath("lake", ["--version"]),
+  ]);
   if (probe.status === 0 && !probe.error) {
     const found = parseLeanVersionOutput(probe.stdout);
     if (!found || !wanted.includes(found)) {
@@ -213,15 +197,24 @@ async function resolveToolchain(input: {
         `Lean on PATH is ${found ?? "unknown"}, but statechart requires ${wanted.join(" or ")}. Set LEAN_SYSROOT to a ${fetched} toolchain.`,
       );
     }
-    const lakeProbe = await runChild({
-      file: "lake",
-      args: ["--version"],
-      cwd: input.pkgDir,
-      env: process.env,
-      signal: input.signal,
-    });
     if (lakeProbe.status === 0 && !lakeProbe.error) {
-      return { lean: "lean", lake: "lake", env: process.env };
+      const prefix = prefixProbe.stdout.trim();
+      const lean = path.join(prefix, "bin", binName("lean"));
+      const lake = path.join(prefix, "bin", binName("lake"));
+      if (prefixProbe.status !== 0 || prefixProbe.error || !path.isAbsolute(prefix) || !fs.existsSync(lean) || !fs.existsSync(lake)) {
+        throw new Error(
+          `Cannot tell which Lean program runs: \`lean --print-prefix\` on PATH names no folder with bin/lean and bin/lake: ${JSON.stringify((prefixProbe.stdout || prefixProbe.stderr || prefixProbe.error?.message || "").trim().slice(0, 300))}`,
+        );
+      }
+      const version = await verifyLeanVersion({
+        lean,
+        env: process.env,
+        cwd: input.pkgDir,
+        wanted,
+        source: `Lean on PATH (${lean})`,
+        signal: input.signal,
+      });
+      return { lean, version, lake, env: process.env, source: "PATH" };
     }
   }
 
@@ -268,15 +261,15 @@ async function resolveToolchain(input: {
         const lake = path.join(binDir, binName("lake"));
         if (fs.existsSync(lean) && fs.existsSync(lake)) {
           const env = withBinDir(binDir, process.env);
-          await verifyLeanVersion({
-            lean,
+          const version = await verifyLeanVersion({
+            lean: path.resolve(lean),
             env,
             cwd: input.pkgDir,
             wanted,
             source: `mise toolchain ${toolSpec}`,
             signal: input.signal,
           });
-          return { lean, lake, env };
+          return { lean: path.resolve(lean), version, lake, env, source: `mise toolchain ${toolSpec}` };
         }
       }
     }
@@ -288,6 +281,60 @@ async function resolveToolchain(input: {
       "Install elan (https://github.com/leanprover/elan) or set LEAN_SYSROOT.",
     ].join("\n"),
   );
+}
+
+/**
+ * Fork (review F2 of 2026-12-18): Lake elaborates a lakefile.lean with its own Lean and builds the imports with the
+ * Lean it finds, which for a lake not beside its Lean comes from LEAN_SYSROOT or PATH (setup.ts refuses LEAN and
+ * LAKE_OVERRIDE_LEAN). Both must be a wanted
+ * version, checked before lake setup-file runs any package code; lake env in an empty folder names that Lean without
+ * loading a package.
+ */
+async function verifyLake(input: {
+  toolchain: Toolchain;
+  cwd: string;
+  wanted: readonly string[];
+  signal: AbortSignal | undefined;
+}): Promise<string> {
+  const { lake, env, source } = input.toolchain;
+  const run = (args: string[]) =>
+    runChild({ file: lake, args, cwd: input.cwd, env, signal: input.signal });
+  // Neither runs package code, so both run at once: lake env in an empty folder loads no package.
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lake-env-"));
+  let probe: SpawnResult;
+  let lakeEnv: SpawnResult;
+  try {
+    [probe, lakeEnv] = await Promise.all([run(["--version"]), run(["--dir", empty, "env"])]);
+  } finally {
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+  if (probe.status !== 0 || probe.error) {
+    throw new Error(
+      `${source}: \`lake --version\` failed: ${probe.stderr.trim() || probe.error?.message || `exit ${probe.status}`}`,
+    );
+  }
+  const m = probe.stdout.match(/\(Lean version (\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?)\)/);
+  const found = m ? `v${m[1]}` : undefined;
+  if (!found || !input.wanted.includes(found)) {
+    throw new Error(
+      `${source}: \`${lake} --version\` names Lake of Lean ${found ?? "unknown"}, but statechart requires ${input.wanted.join(" or ")}.`,
+    );
+  }
+  const lean = /^LEAN=(.*)$/m.exec(lakeEnv.stdout)?.[1];
+  if (lakeEnv.status !== 0 || lakeEnv.error || !lean) {
+    throw new Error(
+      `${source}: lake env names no Lean: ${lakeEnv.stderr.trim() || lakeEnv.error?.message || lakeEnv.stdout.trim()}`,
+    );
+  }
+  await verifyLeanVersion({
+    lean,
+    env,
+    cwd: input.cwd,
+    wanted: input.wanted,
+    source: `${source}: \`${lake}\` builds with ${lean}, which`,
+    signal: input.signal,
+  });
+  return path.resolve(input.cwd, lean);
 }
 
 function bareSetup(filePath: string): string {
@@ -302,26 +349,62 @@ function bareSetup(filePath: string): string {
   });
 }
 
+export type PreparedLean = {
+  setup: LeanSetup;
+  toolchain: Toolchain;
+  /** For a Lake package: the Lean that its lake builds the imports with (absolute). */
+  lakeLean: string | undefined;
+};
+
+/** Whether two paths name one folder (real paths); false when either cannot be resolved. */
+function sameFolder(a: string, b: string): boolean {
+  try {
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fork (reviews of 2026-12-18): everything statechart decides before it runs Lean on a file, with no package code run:
+ * checkLeanSetup, the Lean program that will run Extract.lean (version-checked) and, for a Lake package, its lake and
+ * the Lean that lake builds with (version-checked). Throws an Error naming what is refused. lean-check asks this before
+ * it reuses an audit verdict, and keys the verdict on the programs it names.
+ */
+export async function prepareLean(input: { file: string; signal?: AbortSignal }): Promise<PreparedLean> {
+  // Fork (review F3 of 2026-12-18, round 3): the file the OS opens for the path as named, run where it is named.
+  const verdict = await checkLeanSetup({ file: input.file, env: process.env, signal: input.signal });
+  if (!verdict.ok) throw new Error(verdict.reason);
+  const { setup } = verdict;
+  // Fork (review F16 of 2026-12-18, round 3): lean-check names the Lake package it built in STATECHART_LEAN_RUN_DIR. The
+  // folder Lake runs in is chosen here, once per run, so this run must use that package or stop.
+  const wanted = process.env.STATECHART_LEAN_RUN_DIR;
+  if (wanted !== undefined && !(setup.hasLakefile && sameFolder(setup.runDir, wanted)))
+    throw new Error(
+      `statechart would run ${setup.hasLakefile ? `Lake in ${setup.runDir}` : "Lean without Lake"} for ${input.file}, not in ${wanted}, the Lake package that STATECHART_LEAN_RUN_DIR names (lean-check sets it).`,
+    );
+  const pinnedVersion = setup.pinned ? SUPPORTED_LEAN : undefined;
+  const toolchain = await resolveToolchain({ pkgDir: setup.runDir, pinnedVersion, signal: input.signal });
+  const lakeLean = setup.hasLakefile
+    ? await verifyLake({
+        toolchain,
+        cwd: setup.runDir,
+        wanted: pinnedVersion ? [pinnedVersion] : SUPPORTED_LEANS,
+        signal: input.signal,
+      })
+    : undefined;
+  return { setup, toolchain, lakeLean };
+}
+
 export async function extractFactsBatch(input: {
   file: string;
   theorems: readonly string[];
   signal?: AbortSignal;
 }): Promise<Facts[]> {
   if (input.theorems.length === 0) return [];
-  const absFile = path.resolve(input.file);
-  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
-
-  const pkg = findPackageRoot(absFile);
-  const pinnedVersion = pkg.toolchainFile
-    ? parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, "utf8"))
-    : undefined;
-  if (pinnedVersion) assertSupportedLean(pinnedVersion);
-
-  const toolchain = await resolveToolchain({
-    pkgDir: pkg.dir,
-    pinnedVersion,
-    signal: input.signal,
-  });
+  const { setup, toolchain } = await prepareLean({ file: input.file, signal: input.signal });
+  const pkg = { dir: setup.runDir, hasLakefile: setup.hasLakefile };
+  const absFile = setup.namedFile;
 
   let setupJson: string;
   if (pkg.hasLakefile) {
@@ -381,52 +464,10 @@ export async function extractFacts(input: {
   theorem: string;
   signal?: AbortSignal;
 }): Promise<Facts> {
-  const replay = process.env.STATECHART_LEAN_REPLAY;
-  if (replay) {
-    const replayFile =
-      fs.existsSync(replay) && fs.statSync(replay).isDirectory()
-        ? path.join(replay, "facts.json")
-        : replay;
-    const facts = parseFacts(fs.readFileSync(replayFile, "utf8"));
-    const targetMatches =
-      facts.target === input.theorem ||
-      facts.target.endsWith(`.${input.theorem}`) ||
-      shortName(facts.target) === shortName(input.theorem);
-    const fileMatches = path.basename(facts.file) === path.basename(input.file);
-    if (!targetMatches || !fileMatches) {
-      throw new Error(
-        `STATECHART_LEAN_REPLAY facts (${facts.file} ${facts.target}) do not match requested ${path.basename(input.file)} ${input.theorem}.`,
-      );
-    }
-    return facts;
-  }
-
-  const absFile = path.resolve(input.file);
-  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
-
-  const pkg = findPackageRoot(absFile);
-  const pinnedVersion = pkg.toolchainFile
-    ? parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, "utf8"))
-    : undefined;
-  if (pinnedVersion) assertSupportedLean(pinnedVersion);
-
-  const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;
-  if (customCmd) {
-    const res = await runChild({
-      file: process.execPath,
-      args: [customCmd, absFile, input.theorem],
-      cwd: pkg.dir,
-      env: process.env,
-      signal: input.signal,
-    });
-    if (res.status !== 0) {
-      throw new Error(res.stderr.trim() || `Extractor exited ${res.status}.`);
-    }
-    return parseFacts(res.stdout);
-  }
-
+  // Fork (review F4 of 2026-12-18): no stand-in for Lean's facts (upstream's STATECHART_LEAN_REPLAY and
+  // STATECHART_LEAN_EXTRACT_CMD); the tests put a stand-in Lean in a temporary LEAN_SYSROOT instead.
   const [facts] = await extractFactsBatch({
-    file: absFile,
+    file: input.file,
     theorems: [input.theorem],
     signal: input.signal,
   });

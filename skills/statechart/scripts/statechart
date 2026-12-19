@@ -7,23 +7,106 @@ while [ -L "$self" ]; do
     *) self=$(dirname "$self")/$link ;;
   esac
 done
-entry=$(dirname "$self")/statechart.ts
-version() {
-  command -v "$1" >/dev/null || { echo 0; return; }
-  "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
+# Fork (reviews of 2026-12-18): launch.mjs maps statechart.ts's exit codes so that a runtime failure is exit 2, never 1.
+# A runtime's own exit before launch.mjs's handlers exist would pass on unmapped. So this script first runs launch.mjs as a
+# probe (STATECHART_LAUNCH_PROBE=1) with the runtime, options and environment of the real run; the probe ends with 42
+# once those handlers are in place and names the runtime and its version. Any other end is exit 2 with what the runtime
+# printed (review F7, round 3: node's start-up ended with 1 under NODE_USE_ENV_PROXY=1 and HTTP_PROXY=host:port, though
+# node --version exited 0). What the probe cannot see stays refused by name, or set by an option, with exit 2:
+# - NODE_OPTIONS (on either runtime) may hold only the options listed below, in node's spellings (_ for -), values after =:
+#   a preload (--import, --require) could act in the real run alone, or after launch.mjs's handlers;
+# - Bun 1.4.3 or later runs with no BUN_* variable but BUN_INSTALL and a BUN_OPTIONS of --no-env-file (BUN_INSPECT_PRELOAD
+#   and BUN_OPTIONS=--preload are preloads), and without bunfig.toml, .env files or the working folder's tsconfig.json
+#   (--config=/dev/null, --no-env-file, --tsconfig-override=/dev/null): a preload or variables for the tool itself;
+# - node runs with --openssl-config=/dev/null, so that an unreadable OPENSSL_CONF does not stop it;
+# - a node on PATH whose real path is a bun binary runs as Bun (brutalist's with-bun-as-node.sh); any other node must pass
+#   the probe as Node, or nothing runs: no silent switch to Bun. A node that passes but is too old leaves Bun to try; a
+#   node before 20.11, or a 21 before 21.3, fails the probe (no --disable-warning): exit 2, where it used to run on Bun;
+# - on node, an argument node reads at start-up wherever it stands (--env-file, a config file: either can set
+#   NODE_OPTIONS; review F18 of 2026-12-19, round 4);
+# - no Node or Bun of those versions is exit 2.
+# Not covered: a runtime that passes the probe and then fails before launch.mjs's handlers in the real run only (the run
+# differs from the probe by the probe variable and the tool's arguments). Bun at the edge of a stack limit does so now
+# and then, with exit 1 (review F20 of 2026-12-19, round 4).
+case $self in /*) ;; *) self=$PWD/$self ;; esac
+need="statechart needs Node 22.18 to 22.x, Node 23.6 or later, or Bun 1.4.3 or later."
+number() {
+  printf '%s\n' "$1" | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
     read -r major minor patch
     echo $((${major:-0} * 1000000 + ${minor:-0} * 1000 + ${patch:-0}))
   }
 }
-node=$(version node)
-if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
-  exec node --disable-warning=ExperimentalWarning "$entry" "$@"
+real() {
+  f=$1
+  while [ -L "$f" ]; do
+    link=$(readlink "$f")
+    case $link in
+      /*) f=$link ;;
+      *) f=${f%/*}/$link ;;
+    esac
+  done
+  printf '%s\n' "$f"
+}
+set -f
+refuse() { printf 'statechart: %s; nothing was checked.\n' "$1" >&2; exit 2; }
+for o in ${NODE_OPTIONS-}; do
+  case $o in
+    *[\"\\]*) refuse "NODE_OPTIONS holds $o, with a quote or backslash, which statechart does not read the way node does" ;;
+    --disable[-_]warning) refuse "NODE_OPTIONS holds $o without =VALUE; statechart accepts it only as $o=VALUE" ;;
+    --max[-_]old[-_]space[-_]size=*|--max[-_]semi[-_]space[-_]size=*|--disable[-_]warning=*) ;;
+    --no[-_]warnings|--warnings|--no[-_]deprecation|--deprecation) ;;
+    --enable[-_]source[-_]maps|--no[-_]enable[-_]source[-_]maps) ;;
+    --trace[-_]warnings|--no[-_]trace[-_]warnings|--trace[-_]uncaught|--no[-_]trace[-_]uncaught) ;;
+    --trace[-_]deprecation|--no[-_]trace[-_]deprecation) ;;
+    *) refuse "NODE_OPTIONS holds $o, which is not one of the options statechart accepts there (heap sizes, warnings, source maps)" ;;
+  esac
+done
+bun=
+dir=$(dirname "$self")
+unset STATECHART_LAUNCH_PROBE
+# probe RUNTIME [OPTION...]: runs launch.mjs as the probe; sets ran to "node VERSION" or "bun VERSION", or refuses.
+probe() {
+  if out=$(STATECHART_LAUNCH_PROBE=1 "$@" "$dir/launch.mjs" 2>&1); then code=0; else code=$?; fi
+  ran=$(printf '%s\n' "$out" | sed -n 's/^launch-probe: //p')
+  [ "$code" -eq 42 ] && [ -n "$ran" ] ||
+    refuse "the start-up probe of $(command -v "$1") ended with exit $code, not with 42 and its runtime's name, so the runtime could end the real run before statechart decides. It printed: $out"
+}
+if node=$(command -v node); then
+  case $(real "$node") in
+    */bun) bun=$(real "$node") ;;
+    *)
+      for a in "$@"; do
+        case $a in
+          --env-file|--env-file=*|--env-file-if-exists|--env-file-if-exists=*|--config-file|--config-file=*|--experimental-config-file|--experimental-config-file=*|--experimental-default-config-file*)
+            refuse "the argument $a is one node reads at start-up wherever it stands (an env or config file can set NODE_OPTIONS)" ;;
+        esac
+      done
+      probe node --openssl-config=/dev/null --disable-warning=ExperimentalWarning
+      case $ran in
+        "node "*) ;;
+        *) refuse "node on PATH ($node) runs as $ran; statechart runs a node only as Node, or as Bun when its real path is a bun binary" ;;
+      esac
+      v=$(number "${ran#node }")
+      if [ "$v" -ge 23006000 ] || { [ "$v" -ge 22018000 ] && [ "$v" -lt 23000000 ]; }; then
+        exec node --openssl-config=/dev/null --disable-warning=ExperimentalWarning "$dir/launch.mjs" "$@"
+      fi
+      ;;
+  esac
 fi
-if [ "$(version bun)" -ge 1001005 ]; then
-  exec bun "$entry" "$@"
-fi
-if [ "$(version deno)" -ge 2000000 ]; then
-  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
-fi
-echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
-exit 127
+[ -n "$bun" ] || bun=$(command -v bun) || { echo "$need" >&2; exit 2; }
+for o in ${BUN_OPTIONS-}; do
+  [ "$o" = --no-env-file ] || refuse "BUN_OPTIONS holds $o; statechart accepts only --no-env-file there"
+done
+for v in $(export -p | sed -n -e 's/^export \(BUN_[A-Za-z0-9_]*\).*/\1/p' -e 's/^declare -x \(BUN_[A-Za-z0-9_]*\).*/\1/p'); do
+  case $v in
+    BUN_INSTALL|BUN_OPTIONS) ;;
+    *) refuse "$v is set, which Bun reads at start-up; statechart runs on Bun only without it. Unset it" ;;
+  esac
+done
+probe "$bun" --config=/dev/null --no-env-file --tsconfig-override=/dev/null
+case $ran in
+  "bun "*) ;;
+  *) refuse "$bun runs as $ran; statechart needs Bun there" ;;
+esac
+[ "$(number "${ran#bun }")" -ge 1004003 ] || { echo "$need" >&2; exit 2; }
+exec "$bun" --config=/dev/null --no-env-file --tsconfig-override=/dev/null "$dir/launch.mjs" "$@"

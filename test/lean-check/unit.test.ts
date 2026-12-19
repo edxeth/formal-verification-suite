@@ -562,24 +562,35 @@ type Project = {
   dir: string; base: string; run: (...args: string[]) => Run; write: (p: string, s: string, mode?: number) => void; facts: (f: (x: FactsJson) => void) => void;
   /** How many theorems the stand-in statechart audited, and how many times it ran. */
   runs: () => number; calls: () => number;
+  /** run with these variables added to (or, when undefined, removed from) the environment. */
+  runWith: (env: Record<string, string | undefined>, ...args: string[]) => Run;
 };
 function project(): Project {
   const base = temp();
-  // The tool finds statechart beside its own folder: copy it and put a stand-in statechart next to it.
+  // The tool finds statechart beside its own folder: copy it and put a stand-in statechart next to it. statechart's
+  // own Lean setup (lean/setup.ts, lean/run.ts), which lean-check asks before it reuses a verdict, is the real one.
   cpSync(scripts, join(base, "skills/lean-check/scripts"), { recursive: true });
+  const statechartScripts = join(repo, "skills/statechart/scripts");
+  cpSync(statechartScripts, join(base, "skills/statechart/scripts"), { recursive: true, filter: (src) => src !== join(statechartScripts, "test") });
   const write = (p: string, s: string, mode = 0o644) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, s); chmodSync(p, mode); };
   // Stand-in statechart (its Lean mode, FILE THEOREM... --out DIR): a theorem is a finding when the spec holds sorry,
   // else clean; with one theorem the three files the owner reads go into DIR, with several into a folder each, named by
   // position, beside verdicts.json. Each audited theorem adds a line to base/statechart-runs and each run one to
   // base/statechart-calls (outside statechart's scripts, which are part of the audit key); base/statechart-error makes it
-  // fail with exit 2 (an error, then its usage text, as statechart prints), and base/statechart-touch makes it edit
-  // N/Other.lean, a module beside the spec, while it runs.
+  // fail with exit 2 (an error, then its usage text, as statechart prints), base/statechart-touch makes it edit
+  // N/Other.lean, a module beside the spec, while it runs, and base/statechart-touch-lakefile write N/lakefile.toml.
+  // It writes the folder lean-check names in STATECHART_LEAN_RUN_DIR to base/statechart-run-dir, and runs
+  // base/statechart-during with sh in lean-check/lean.
   write(join(base, "skills/statechart/scripts/statechart"), `#!/bin/sh
 base=$(dirname "$0")/../../..
 spec=$1; shift; ths=; while [ "$1" != --out ]; do ths="$ths $1"; shift; done; out=$2
 echo call >> "$base/statechart-calls"
 if [ -f "$base/statechart-error" ]; then printf 'boom\\n\\nUsage: statechart ...\\n' >&2; for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "  usage line $i" >&2; done; exit 2; fi
 if [ -f "$base/statechart-touch" ]; then echo "-- edited during the audit" >> "$(dirname "$spec")/Other.lean"; fi
+if [ -f "$base/statechart-touch-lake" ]; then echo "# edited during the audit" >> "$base/bin/lake"; fi
+if [ -f "$base/statechart-touch-lakefile" ]; then echo 'name = "nested"' > "$(dirname "$spec")/lakefile.toml"; fi
+echo "\${STATECHART_LEAN_RUN_DIR-unset}" > "$base/statechart-run-dir"
+if [ -f "$base/statechart-during" ]; then (cd "$STATECHART_LEAN_RUN_DIR" && sh "$base/statechart-during"); fi
 n=$(echo $ths | wc -w); code=0; exits=; i=0
 for th in $ths; do
   echo "$th" >> "$base/statechart-runs"
@@ -596,7 +607,8 @@ exit $code
   // Like elan, the stand-ins are the version that lean-toolchain in the working folder names, and the default 4.30.0
   // (no version lean-check runs) elsewhere. ./lean-version, when present, stands for another build (another toolchain).
   const tcVersion = "v=$(sed -n 's/^leanprover\\/lean4:v//p' lean-toolchain 2>/dev/null); v=${v:-4.30.0}";
-  write(join(bin, "lean"), `#!/bin/sh\n${tcVersion}\ncat "$(dirname "$0")/lean-version" 2>/dev/null || echo "Lean (version $v, stand-in)"\n`, 0o755);
+  // lean --print-prefix names the toolchain folder above its own bin, links resolved, as Lean does.
+  write(join(bin, "lean"), `#!/bin/sh\n[ "$1" = --print-prefix ] && { cd -P "$(dirname "$0")/.." && pwd; exit 0; }\n${tcVersion}\ncat "$(dirname "$0")/lean-version" 2>/dev/null || echo "Lean (version $v, stand-in)"\n`, 0o755);
   write(join(bin, "lake"), [
     "#!/bin/sh",
     tcVersion,
@@ -607,6 +619,10 @@ exit $code
     "         mkdir -p .lake/build/lib/lean/N; printf '{\"depHash\": \"%s\"}' \"$(cksum < N/S.lean | cut -d' ' -f1)\" > .lake/build/lib/lean/N/S.trace ;;",
     // lake query MOD:olean prints where Lake keeps the module's .olean (the trace lies beside it).
     "  query) m=${2%:olean}; echo \"$PWD/.lake/build/lib/lean/$(echo \"$m\" | tr . /).olean\" ;;",
+    // lake --dir EMPTY env prints the environment Lake runs with: LEAN is the Lean it builds, runs and inspects with
+    // (../bin/lake-lean names another one; ../bin/lake-env-fail stands for a Lake that finds none).
+    "  --dir) if [ -f \"$(dirname \"$0\")/lake-env-fail\" ]; then echo 'error: could not detect a Lean installation' >&2; exit 1; fi",
+    "         echo \"LEAN=$(cat \"$(dirname \"$0\")/lake-lean\" 2>/dev/null || echo \"$(dirname \"$0\")/lean\")\" ;;",
     "  env) cat inspect.json ;;",
     // lake exe RUNNER [WRONG]: the model (factor in ./factor, default 2) or a wrong version's Lean function (./factor-WRONG).
     "  exe) shift; shift; if [ -f MODEL_BAD ]; then cat >/dev/null; for i in 1 2 3 4 5 6 7; do echo '{nope'; done; exit 0; fi",
@@ -629,17 +645,20 @@ exit $code
     model: { function: "N.f", runner: "f-model", wrongModule: "N.Wrong" },
     generator: ["node", "gen.mjs"], real: ["node", "runner.mjs", "2"], wrong: { triple: { real: ["node", "runner.mjs", "3"], lean: "N.Wrong.triple" } }, approved: {},
   } } }, null, 2));
-  const run = (...args: string[]): Run => {
-    const r = spawnSync(join(base, "skills/lean-check/scripts/lean-check"), args, { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(base, "cache") } });
+  const runWith = (extra: Record<string, string | undefined>, ...args: string[]): Run => {
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(base, "cache") };
+    for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete env[k]; else env[k] = v; }
+    const r = spawnSync(join(base, "skills/lean-check/scripts/lean-check"), args, { cwd: dir, encoding: "utf8", env });
     return { code: r.status ?? -1, out: r.stdout + r.stderr };
   };
+  const run = (...args: string[]): Run => runWith({}, ...args);
   const facts = (f: (x: FactsJson) => void) => {
     const x = JSON.parse(readFileSync(join(dir, "lean-check/lean/inspect.json"), "utf8")); f(x);
     writeFileSync(join(dir, "lean-check/lean/inspect.json"), JSON.stringify(x));
   };
   if (run("runner", "f").code !== 0) throw new Error("runner f failed");
   const count = (f: string) => (existsSync(join(base, f)) ? readFileSync(join(base, f), "utf8").split("\n").filter(Boolean).length : 0);
-  return { dir, base, run, write: w, facts, runs: () => count("statechart-runs"), calls: () => count("statechart-calls") };
+  return { dir, base, run, runWith, write: w, facts, runs: () => count("statechart-runs"), calls: () => count("statechart-calls") };
 }
 const editManifest = (dir: string, f: (t: any) => void) => {
   const p = join(dir, "lean-check/manifest.json");
@@ -902,6 +921,111 @@ describe("check (end to end with stand-ins)", () => {
       expect(p.run("check").out).toContain("audit: 1 of 3 verdicts reused");
       expect(p.runs()).toBe(5);
     });
+
+    // Reviews of 2026-12-18 (Astra F4, Fable F7): a verdict is reused only for the same Lean program running statechart's
+    // extraction (its real path and content), never for a Lean that only prints the same --version or LEAN_SYSROOT's text.
+    /** A copy of the stand-in Lean and Lake as a toolchain folder DIR/bin; extra lines make it another build. */
+    const toolchain = (p: Project, name: string, extra = "") => {
+      const dir = join(p.base, name);
+      mkdirSync(join(dir, "bin"), { recursive: true });
+      for (const tool of ["lean", "lake"]) {
+        writeFileSync(join(dir, "bin", tool), readFileSync(join(p.base, "bin", tool), "utf8") + extra);
+        chmodSync(join(dir, "bin", tool), 0o755);
+      }
+      return dir;
+    };
+    test("a Lean on PATH with other content that prints the same version is audited again", SPAWNS, () => {
+      const p = audited();
+      writeFileSync(join(p.base, "bin/lean"), `${readFileSync(join(p.base, "bin/lean"), "utf8")}# another build, same --version\n`);
+      const r = p.run("check");
+      expect(r.out).not.toContain("verdicts reused");
+      expect(p.runs()).toBe(6);
+      expect(r.code).toBe(0);
+    });
+
+    test("a relative PATH entry that leads to another Lean where statechart runs is audited again", SPAWNS, () => {
+      const p = ready();
+      toolchain(p, "lean-a");
+      toolchain(p, "lean-b", "# another build, same --version\n");
+      const link = join(p.dir, "lean-check/lean/bin");
+      symlinkSync(join(p.base, "lean-a/bin"), link);
+      const relative = { PATH: `bin:${join(p.base, "bin")}:${process.env.PATH}` };
+      expect(p.runWith(relative, "check").code).toBe(0);
+      expect(p.runs()).toBe(3);
+      expect(p.runWith(relative, "check").out).toContain("audit: 3 of 3 verdicts reused");
+      rmSync(link);
+      symlinkSync(join(p.base, "lean-b/bin"), link);
+      const r = p.runWith(relative, "check");
+      expect(r.out).not.toContain("verdicts reused");
+      expect(p.runs()).toBe(6);
+    });
+
+    test("LEAN_SYSROOT naming a link retargeted to another Lean is audited again, from the checkout and from the store", SPAWNS, () => {
+      const p = ready();
+      toolchain(p, "lean-a");
+      toolchain(p, "lean-b", "# another build, same --version\n");
+      const current = join(p.base, "current");
+      symlinkSync(join(p.base, "lean-a"), current);
+      const sysroot = { LEAN_SYSROOT: current };
+      expect(p.runWith(sysroot, "check").code).toBe(0);
+      expect(p.runs()).toBe(3);
+      expect(p.runWith(sysroot, "check").out).toContain("audit: 3 of 3 verdicts reused");
+      rmSync(current);
+      symlinkSync(join(p.base, "lean-b"), current);
+      expect(p.runWith(sysroot, "check").out).not.toContain("verdicts reused");
+      expect(p.runs()).toBe(6);
+      rmSync(join(p.dir, "lean-check/audit"), { recursive: true });
+      rmSync(current);
+      symlinkSync(join(p.base, "lean-a"), current);
+      // Back on the first Lean, the store has its verdicts again.
+      expect(p.runWith(sysroot, "check").out).toContain("audit: 3 of 3 verdicts reused");
+    });
+
+    // Astra F8 of 2026-12-18: a pin of another Lean added after a clean audit was reused with exit 0.
+    test("a pin of another Lean beside the spec after a clean audit is exit 2 naming it, from the checkout and from the store", SPAWNS, () => {
+      const p = audited();
+      p.write("lean-check/lean/N/lean-toolchain", "leanprover/lean4:v4.37.0\n");
+      for (const fresh of [false, true]) {
+        if (fresh) rmSync(join(p.dir, "lean-check/audit"), { recursive: true, force: true });
+        const r = p.run("audit", "f");
+        expect(r.out).toMatch(/v4\.37\.0/);
+        expect(r.out).toContain("lean-check/lean/N/lean-toolchain");
+        expect(r.out).not.toContain("verdicts reused");
+        expect(r.code).toBe(2);
+        expect(p.run("check").code).toBe(2);
+      }
+      expect(p.runs()).toBe(3);
+    });
+  });
+
+  // Astra F7 of 2026-12-18: with LEAN_GITHASH inherited from v4.37.0, Lake kept a runner built by v4.37.0 and compare
+  // passed. lean-check refuses statechart's list of variables that redirect Lean or its builds, before any build.
+  test("LAKE_OVERRIDE_LEAN, LEAN, LEAN_GITHASH or LAKE_HOME set is exit 2 naming it, before any build", SPAWNS, () => {
+    const p = project();
+    for (const name of ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_GITHASH", "LAKE_HOME"])
+      for (const args of [["compare", "f"], ["check"], ["audit", "f"], ["statements", "f"]]) {
+        const r = p.runWith({ [name]: "8ace68f13a4e75a6379035dc8cb6366221ca8c1d" }, ...args);
+        expect(r.out, `${name} ${args.join(" ")}`).toContain(`${name} is set`);
+        expect(r.code, `${name} ${args.join(" ")}`).toBe(2);
+      }
+    expect(existsSync(join(p.dir, "lean-check/lean/.lake"))).toBe(false);
+    expect(p.runs()).toBe(0);
+  });
+
+  // Astra F6 of 2026-12-18: node failing before lean-check runs (a missing --import) exited 1, which means a finding.
+  // Final review F10: so did node options under which node starts an empty script but cannot load lean-check.ts, and a
+  // preload that ends the process before lean-check runs.
+  test("node failing to start or to load lean-check is exit 2; a finding stays exit 1", SPAWNS, () => {
+    const p = ready();
+    p.write("exit1.mjs", "process.exit(1);\n");
+    p.write("exit0.mjs", "process.exit(0);\n");
+    for (const options of [`--import=${join(p.base, "missing.mjs")}`, "--no-experimental-strip-types", "--no-strip-types", "--permission", "--input-type=module", `--import=${join(p.dir, "exit1.mjs")}`, `--import=${join(p.dir, "exit0.mjs")}`]) {
+      const r = p.runWith({ NODE_OPTIONS: options }, "check");
+      expect(r.out, options).toContain("lean-check: NODE_OPTIONS holds");
+      expect(r.code, options).toBe(2);
+    }
+    p.write("lean-check/lean/N/S.lean", "theorem f_doubles : True := by sorry\n");
+    expect(p.run("check").code).toBe(1);
   });
 
   test("an unapproved claim is awaiting approval and fails the check; statements shows who approved", SPAWNS, () => {
@@ -980,6 +1104,94 @@ describe("check (end to end with stand-ins)", () => {
     expect(p.run("check")).toMatchObject({ code: 2, out: expect.stringContaining("names v4.37.1") });
   });
 
+  // Review F1 of 2026-12-18: with LAKE_OVERRIDE_LEAN and LEAN_SYSROOT, Lake built the model with Lean v4.37.0 while
+  // lean --version and lake --version said v4.37.1, and compare exited 0. The Lean Lake uses must be the named version.
+  test("a Lean that lake uses other than the one lean-toolchain names, or none, is exit 2 before any build", SPAWNS, () => {
+    const p = ready();
+    const other = join(p.base, "other-lean");
+    writeFileSync(other, "#!/bin/sh\necho 'Lean (version 4.37.0, another toolchain)'\n");
+    chmodSync(other, 0o755);
+    writeFileSync(join(p.base, "bin/lake-lean"), other);
+    for (const args of [["check"], ["compare", "f"], ["statements", "f"], ["audit", "f"]])
+      expect(p.run(...args), args.join(" ")).toMatchObject({ code: 2, out: expect.stringContaining(`lake in lean-check/lean uses ${other}, whose --version says "Lean (version 4.37.0, another toolchain)", but lean-check/lean/lean-toolchain names v4.37.1`) });
+    rmSync(join(p.base, "bin/lake-lean"));
+    writeFileSync(join(p.base, "bin/lake-env-fail"), "");
+    expect(p.run("compare", "f")).toMatchObject({ code: 2, out: expect.stringContaining("lake env in lean-check/lean names no Lean") });
+    rmSync(join(p.base, "bin/lake-env-fail"));
+    expect(p.run("compare", "f").code).toBe(0);
+  });
+
+  // Review F13 of 2026-12-18: a lakefile between the spec and lean-check/lean made statechart run Lake there, on imports
+  // lean-check did not build; audit exited 0 for a theorem resting on a sorry, and the verdict was reused afterwards.
+  test("a lakefile between the spec and lean-check/lean is exit 2, and no verdict is reused or kept", SPAWNS, () => {
+    const p = ready();
+    // The stand-ins read lean-toolchain in their working folder only (elan also reads the folders above).
+    p.write("lean-check/lean/N/lean-toolchain", "leanprover/lean4:v4.37.1\n");
+    for (const lakefile of ["lakefile.toml", "lakefile.lean"]) {
+      p.write(`lean-check/lean/N/${lakefile}`, 'name = "nested"\n');
+      for (const args of [["audit", "f"], ["check"]])
+        expect(p.run(...args), `${lakefile} ${args.join(" ")}`).toMatchObject({ code: 2, out: expect.stringContaining("statechart would run Lake for lean-check/lean/N/S.lean in ") });
+      expect(p.runs()).toBe(0);
+      expect(existsSync(join(p.dir, "lean-check/audit/f/verdicts.json"))).toBe(false);
+      rmSync(join(p.dir, `lean-check/lean/N/${lakefile}`));
+    }
+    expect(p.run("audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(3);
+  });
+
+  // Review F16 of 2026-12-18, round 3: lean-check asked statechart's setup for its Lake folder before and after the run,
+  // not for the run: a lakefile that appeared meanwhile gave exit 0. statechart is now told the folder (it refuses
+  // another; statechart-fork.test.mjs), and a refusal when lean-check asks again after the run is exit 2.
+  test("statechart is told to run Lake in lean-check/lean, and a lakefile that appears during the audit is exit 2", SPAWNS, () => {
+    const p = ready();
+    p.write("lean-check/lean/N/lean-toolchain", "leanprover/lean4:v4.37.1\n");
+    writeFileSync(join(p.base, "statechart-touch-lakefile"), "");
+    for (const args of [["audit", "f"], ["check"]]) {
+      expect(p.run(...args), args.join(" ")).toMatchObject({ code: 2, out: expect.stringContaining("statechart's setup refused the spec after the audit: statechart would run Lake for lean-check/lean/N/S.lean in ") });
+      expect(readFileSync(join(p.base, "statechart-run-dir"), "utf8")).toBe(`${join(p.dir, "lean-check/lean")}\n`);
+      rmSync(join(p.dir, "lean-check/lean/N/lakefile.toml"));
+    }
+    expect(p.runs()).toBe(6);
+    rmSync(join(p.base, "statechart-touch-lakefile"));
+    expect(p.run("audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(9);
+  });
+
+  // Review F18 of 2026-12-19, round 4: a lakefile.lean written into lean-check/lean during the audit (Lake prefers it to
+  // lakefile.toml) gave exit 0 for a theorem resting on a sorry. The lakefile checks made before the build hold after it.
+  test("lean-check/lean that fails the lakefile checks after statechart ran is exit 2, and no verdict is shown or kept", SPAWNS, () => {
+    const p = ready();
+    const lakefile = readFileSync(join(p.dir, "lean-check/lean/lakefile.toml"), "utf8");
+    for (const [during, why] of [
+      ["echo 'import Lake' > lakefile.lean", "lean-check/lean/lakefile.lean exists"],
+      ["echo 'srcDir = \"x\"' >> lakefile.toml", "key srcDir is refused"],
+    ]) {
+      writeFileSync(join(p.base, "statechart-during"), during);
+      for (const args of [["audit", "f"], ["check"]]) {
+        const { code, out } = p.run(...args);
+        expect({ code, out }, `${during}: ${args.join(" ")}`).toMatchObject({ code: 2, out: expect.stringContaining(`lean-check/lean changed during the audit: `) });
+        expect(out).toContain(why);
+        expect(out).not.toContain("verdicts reused");
+        rmSync(join(p.dir, "lean-check/lean/lakefile.lean"), { force: true });
+        writeFileSync(join(p.dir, "lean-check/lean/lakefile.toml"), lakefile);
+      }
+    }
+    expect(p.runs()).toBe(12);
+    rmSync(join(p.base, "statechart-during"));
+    // Nothing was kept, in the checkout or the store: the next audit runs statechart again.
+    expect(p.run("audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(15);
+  });
+
+  // Review F20 of 2026-12-19, round 4: lean-check removes an inherited STATECHART_LEAN_RUN_DIR, so that its own questions
+  // to statechart's setup are not bound by it and the statechart it starts is told lean-check/lean.
+  test("an inherited STATECHART_LEAN_RUN_DIR naming another folder changes nothing", SPAWNS, () => {
+    const p = ready();
+    const r = p.runWith({ STATECHART_LEAN_RUN_DIR: join(p.base, "elsewhere") }, "audit", "f");
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(join(p.base, "statechart-run-dir"), "utf8")).toBe(`${join(p.dir, "lean-check/lean")}\n`);
+  });
+
   // Fable review F3: two theorems of the spec with one short name showed one verdict (a sorry one as clean).
   test("two theorems of the spec with the same short name are refused with exit 2 (audit folders are keyed by short name)", SPAWNS, () => {
     const p = ready();
@@ -993,6 +1205,83 @@ describe("check (end to end with stand-ins)", () => {
     p.facts((x) => { x.theorems.push({ ...x.theorems[0], name: "M.f_doubles" }); });
     for (const args of [["check"], ["statements", "f"], ["approve", "f", "f_doubles", "--by", "Owner"]])
       expect(p.run(...args), args.join(" ")).toMatchObject({ code: 2, out: expect.stringContaining("claims share the short name f_doubles") });
+  });
+
+  // Final review F11 of 2026-12-18: with a per-user cache folder that cannot be written and every verdict in the
+  // checkout, check printed "everything holds" and exited 2, because file-hashes.json could not be saved.
+  test("a cache folder that cannot be written keeps the verdict of a run that checked everything, with a warning", SPAWNS, () => {
+    const p = ready();
+    expect(p.run("check").code).toBe(0);
+    const ro = join(p.base, "read-only-cache");
+    mkdirSync(ro);
+    chmodSync(ro, 0o555);
+    const r = p.runWith({ XDG_CACHE_HOME: ro }, "check");
+    chmodSync(ro, 0o755);
+    expect(r.out).toContain("check: everything holds");
+    expect(r.out).toContain("lean-check: warning: make cache folder");
+    expect(r.code).toBe(0);
+    // A theorem that has to be audited again is never passed.
+    p.write("lean-check/lean/N/S.lean", "theorem f_doubles : True := by sorry\n");
+    chmodSync(ro, 0o555);
+    const sorry = p.runWith({ XDG_CACHE_HOME: ro }, "check");
+    chmodSync(ro, 0o755);
+    expect(sorry.code).not.toBe(0);
+  });
+
+  // Final review F9 of 2026-12-18: lake setup-file names the .olean files that statechart reads the imports from, but the
+  // audit key held only the Lean programs, so a verdict made with LEAN_SYSROOT's other lake was reused without it.
+  test("a verdict made with another lake beside the same Lean is not reused", SPAWNS, () => {
+    const p = ready();
+    const other = join(p.base, "other");
+    mkdirSync(join(other, "bin"), { recursive: true });
+    symlinkSync(join(p.base, "bin/lean"), join(other, "bin/lean"));
+    writeFileSync(join(other, "bin/lake"), `${readFileSync(join(p.base, "bin/lake"), "utf8")}# another lake\n`, { mode: 0o755 });
+    expect(p.runWith({ LEAN_SYSROOT: other }, "audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(3);
+    rmSync(join(p.dir, "lean-check/audit"), { recursive: true, force: true });
+    const r = p.run("audit", "f");
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("verdicts reused");
+    expect(p.runs()).toBe(6);
+  });
+
+  // Before the final review: Inspect computes the closure key, and the lake and Lean that run it counted only by
+  // version, so another lake first on PATH could name the keys under which an audit stored its verdicts.
+  test("a verdict stored under keys that another lake on PATH computed is not reused", SPAWNS, () => {
+    const p = ready();
+    const fake = join(p.base, "fake-bin");
+    mkdirSync(fake);
+    symlinkSync(join(p.base, "bin/lean"), join(fake, "lean"));
+    writeFileSync(join(fake, "lake"), `${readFileSync(join(p.base, "bin/lake"), "utf8")}# a lake whose Inspect names other keys\n`, { mode: 0o755 });
+    p.facts((x) => { for (const th of x.theorems) th.key = `chosen-${th.key}`; });
+    expect(p.runWith({ PATH: `${fake}:${join(p.base, "bin")}:${process.env.PATH}` }, "audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(3);
+    rmSync(join(p.dir, "lean-check/audit"), { recursive: true, force: true });
+    const r = p.run("audit", "f");
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("verdicts reused");
+    expect(p.runs()).toBe(6);
+  });
+
+  // The re-check after statechart, before verdicts are stored, covers the lake that runs Inspect. The lake is written
+  // back before the second audit (review F14 of 2026-12-18), so that audit has the first one's identity and would reuse
+  // what the first stored without that re-check.
+  test("verdicts are not stored when the lake on PATH changed while statechart ran", SPAWNS, () => {
+    const p = ready();
+    // statechart takes its Lean and lake from LEAN_SYSROOT, so only Inspect's lake on PATH changes.
+    const sysroot = join(p.base, "sysroot");
+    mkdirSync(join(sysroot, "bin"), { recursive: true });
+    symlinkSync(join(p.base, "bin/lean"), join(sysroot, "bin/lean"));
+    writeFileSync(join(sysroot, "bin/lake"), readFileSync(join(p.base, "bin/lake"), "utf8"), { mode: 0o755 });
+    const lakeText = readFileSync(join(p.base, "bin/lake"), "utf8");
+    writeFileSync(join(p.base, "statechart-touch-lake"), "");
+    expect(p.runWith({ LEAN_SYSROOT: sysroot }, "audit", "f").code).toBe(0);
+    rmSync(join(p.base, "statechart-touch-lake"));
+    writeFileSync(join(p.base, "bin/lake"), lakeText);
+    expect(p.runs()).toBe(3);
+    rmSync(join(p.dir, "lean-check/audit"), { recursive: true, force: true });
+    expect(p.runWith({ LEAN_SYSROOT: sysroot }, "audit", "f").code).toBe(0);
+    expect(p.runs()).toBe(6);
   });
 
   test("a file-system error is exit 2, never 1", SPAWNS, () => {

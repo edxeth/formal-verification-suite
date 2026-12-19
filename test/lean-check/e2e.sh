@@ -8,7 +8,8 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# A run that fails leaves $work, with the folders of the cases that failed, and prints its path (review F15 of 2026-12-18).
+trap 'rc=$?; if [ "$rc" -eq 0 ]; then rm -rf "$work"; else echo "e2e: the folders of this failed run are in $work; remove it when done." >&2; fi' EXIT
 # The per-user verdict store of this run only: no case reuses a verdict from another run.
 export XDG_CACHE_HOME=$work/cache
 tool=$repo/skills/lean-check/scripts/lean-check
@@ -32,6 +33,10 @@ cp -R "$example" "$work/step3"
   grep -q "compare: everything holds" <<<"$out"
 ) || exit 1
 echo "ok steps 1-3 run before Spec.lean exists"
+# /tmp is often a tmpfs with a per-user quota, and each copy of the built project holds about 130 MB: a case that
+# passed takes its folders with it; one that failed keeps them, past the end of a failed run (the EXIT trap above).
+passed() { rm -rf "$work/$1" "$work/$1".*; }
+passed step3
 
 cp -R "$example" "$work/base"
 cd "$work/base"
@@ -65,6 +70,7 @@ case_() { # case_ NAME PATTERN SETUP [EXIT]: runs SETUP in a copy of the approve
       cat "$work/$name.out" >&2; echo "FAIL $name: wanted exit $want and /$pattern/, got exit $code" >&2; exit 1
     fi
     echo "ok $name (exit $want)"
+    passed "$name"
   ) &
   pids+=($!) names+=("$name")
   # Four Lean builds at a time.
@@ -255,6 +261,251 @@ case_ csimp-harmless "check: everything holds" 'tier_gate csimp/harmless' 0
 case_ csimp-unsafe-lemma "Checks.Discount.plainIdx_eq is unsafe" 'tier_gate csimp/unsafe-lemma'
 case_ csimp-unsafe-tag "Checks.Discount.tag_eq is unsafe" 'tier_gate csimp/unsafe-tag'
 case_ csimp-toolchain-harmless "check: everything holds" 'tier_gate csimp/toolchain-harmless' 0
+# Review F1 of 2026-12-18: with LAKE_OVERRIDE_LEAN and LEAN_SYSROOT, Lake builds and runs with another Lean while lean
+# and lake on PATH say v4.37.1. other-lean stands for another release: v4.37.1's sysroot whose lean says 4.37.0 when
+# asked its version. Exit 0 at 9a1c658 (every audit verdict reused, so statechart, which refuses it, never ran).
+real_sysroot=$(cd "$work/base/lean-check/lean" && lake --dir "$work" env | sed -n 's/^LEAN_SYSROOT=//p')
+mkdir -p "$work/other-lean/bin"
+for f in "$real_sysroot"/*; do [ "$(basename "$f")" = bin ] || ln -s "$f" "$work/other-lean/"; done
+for f in "$real_sysroot"/bin/*; do [ "$(basename "$f")" = lean ] || ln -s "$f" "$work/other-lean/bin/"; done
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "Lean (version 4.37.0, x86_64-unknown-linux-gnu, Release)"; exit 0; }
+exec "%s/bin/lean" "$@"
+' "$real_sysroot" > "$work/other-lean/bin/lean"
+chmod +x "$work/other-lean/bin/lean"
+# Since the reviews of 2026-12-18 (Astra F7), LAKE_OVERRIDE_LEAN is refused by name before lake runs; the check of the
+# Lean that lake uses (lake env) is tested with stand-ins in test/lean-check/unit.test.ts.
+case_ lake-override-lean "LAKE_OVERRIDE_LEAN is set" "export LAKE_OVERRIDE_LEAN=true LEAN_SYSROOT=$work/other-lean" 2
+# Same review, inspect: lake env lean ran the first lean on Lake's PATH, which starts with the package's .lake/build/bin
+# (where a lean_exe named lean lands), not the Lean Lake uses. Exit 2 at 9a1c658 (Inspect ran this lean, which exits 3).
+# compare alone runs no statechart: at 9a1c658 it exited 0 with "compare: everything holds" on the model other-lean built.
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" lake-override-lean "* ]]; then
+  cp -R "$work/base" "$work/lake-override-compare"
+  code=0
+  out=$(cd "$work/lake-override-compare" && LAKE_OVERRIDE_LEAN=true LEAN_SYSROOT=$work/other-lean "$tool" compare discount 2>&1) || code=$?
+  if [ "$code" -ne 2 ] || ! grep -q "LAKE_OVERRIDE_LEAN is set" <<<"$out"; then
+    printf '%s\n' "$out" >&2; echo "FAIL lake-override-lean compare: wanted exit 2, got exit $code" >&2; exit 1
+  fi
+  echo "ok lake-override-lean compare (exit 2)"
+  passed lake-override-compare
+fi
+# Review F4 of 2026-12-18, round 2: an inherited NODE_OPTIONS=--import of statechart's test preload with a replay
+# variable made audit store a clean verdict for a sorry theorem, which a later audit without them reused (exit 0 at
+# 5339a9f). The later audit must report the sorry.
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" audit-preload "* ]]; then
+  cp -R "$work/base" "$work/audit-preload"
+  cp -R "$XDG_CACHE_HOME" "$work/audit-preload.cache"
+  (
+    cd "$work/audit-preload"
+    export XDG_CACHE_HOME=$work/audit-preload.cache
+    printf 'import Checks.Discount.Model\nnamespace Checks.Discount\ntheorem fake_thm : False := by sorry\nend Checks.Discount\n' > $S
+    sed -e 's/Clean\.main/Checks.Discount.fake_thm/g' -e 's/Clean\.lean/Spec.lean/g' "$repo/skills/statechart/scripts/test/lean-corpus/Clean/facts.json" > "$work/audit-preload.facts.json"
+    # Review F6 of 2026-12-18: node stops before lean-check runs, which is exit 2 ("cannot check"), not 1 (a finding).
+    code=0
+    NODE_OPTIONS="--import=$repo/skills/statechart/scripts/test/fake-lean.ts" STATECHART_LEAN_REPLAY="$work/audit-preload.facts.json" "$tool" audit discount >/dev/null 2>&1 || code=$?
+    [ "$code" -eq 2 ] || { echo "FAIL audit-preload: the preloaded audit exited $code, wanted 2" >&2; exit 1; }
+    code=0
+    out=$("$tool" audit discount 2>&1) || code=$?
+    if [ "$code" -ne 1 ] || ! grep -q "audit of fake_thm is not clean" <<<"$out"; then
+      printf '%s\n' "$out" >&2; echo "FAIL audit-preload: wanted exit 1 and the sorry finding, got exit $code" >&2; exit 1
+    fi
+  ) || exit 1
+  echo "ok audit-preload (exit 1)"
+  passed audit-preload
+fi
+# Reviews of 2026-12-18 (Astra F4, Fable F7): a verdict that a stand-in Lean made is not reused by the real Lean. Both
+# stand-ins print the real Lean's version and write clean facts for a sorry theorem. Exit 0 at 77c082a for the later
+# runs: the audit key named Lean by its --version text and by LEAN_SYSROOT's text.
+standin_lean() { # standin_lean DIR: DIR/bin/lean prints the real version, and its prefix; Extract gets clean facts
+  mkdir -p "$1/bin"
+  sed -e 's/Clean\.main/Checks.Discount.fake_thm/g' -e 's/Clean\.lean/Spec.lean/g' "$repo/skills/statechart/scripts/test/lean-corpus/Clean/facts.json" | node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(0,"utf8"))))' > "$1/facts.json"
+  printf '#!/bin/sh\ncase "$1" in\n--version) echo "%s" ;;\n--print-prefix) cd -P "$(dirname "$0")/.." && pwd ;;\n--run) cp "%s/facts.json" "$4" ;;\n*) exit 3 ;;\nesac\n' "$("$real_sysroot/bin/lean" --version)" "$1" > "$1/bin/lean"
+  chmod +x "$1/bin/lean"
+}
+fake_spec() { printf 'import Checks.Discount.Model\nnamespace Checks.Discount\ntheorem fake_thm : False := by sorry\nend Checks.Discount\n' > $S; }
+later_audits_find_sorry() { # the audit from the checkout, then from the per-user store, must report the sorry
+  local name=$1 code out
+  for where in checkout store; do
+    [ "$where" = store ] && rm -rf lean-check/audit
+    code=0
+    out=$("$tool" audit discount 2>&1) || code=$?
+    if [ "$code" -ne 1 ] || ! grep -q "audit of fake_thm is not clean" <<<"$out"; then
+      printf '%s\n' "$out" >&2; echo "FAIL $name ($where): wanted exit 1 and the sorry finding, got exit $code" >&2; return 1
+    fi
+  done
+}
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" sysroot-retarget "* ]]; then
+  cp -R "$work/base" "$work/sysroot-retarget"
+  (
+    cd "$work/sysroot-retarget"
+    export XDG_CACHE_HOME=$work/sysroot-retarget.cache
+    fake_spec
+    standin_lean "$work/sysroot-retarget.fake"
+    ln -s "$real_sysroot/bin/lake" "$work/sysroot-retarget.fake/bin/lake"
+    ln -s "$work/sysroot-retarget.fake" "$work/sysroot-retarget.current"
+    export LEAN_SYSROOT=$work/sysroot-retarget.current
+    "$tool" audit discount >/dev/null 2>&1 || { echo "FAIL sysroot-retarget: the stand-in audit did not pass, so it tests nothing" >&2; exit 1; }
+    ln -sfn "$real_sysroot" "$work/sysroot-retarget.current"
+    later_audits_find_sorry sysroot-retarget
+  ) && { echo "ok sysroot-retarget (exit 1)"; passed sysroot-retarget; } || failed=1
+fi
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" path-standin "* ]]; then
+  cp -R "$work/base" "$work/path-standin"
+  (
+    cd "$work/path-standin"
+    export XDG_CACHE_HOME=$work/path-standin.cache
+    fake_spec
+    standin_lean "$work/path-standin.fake"
+    # The real lake first, then a relative entry that leads to the stand-in Lean from lean-check/lean.
+    mkdir -p "$work/path-standin.lake"
+    ln -s "$real_sysroot/bin/lake" "$work/path-standin.lake/lake"
+    # statechart runs the lake beside the Lean that --print-prefix names (final review F9 of 2026-12-18).
+    ln -s "$real_sysroot/bin/lake" "$work/path-standin.fake/bin/lake"
+    ln -s "$work/path-standin.fake/bin" lean-check/lean/standin
+    export PATH="$work/path-standin.lake:standin:$PATH"
+    "$tool" audit discount >/dev/null 2>&1 || { echo "FAIL path-standin: the stand-in audit did not pass, so it tests nothing" >&2; exit 1; }
+    rm lean-check/lean/standin
+    later_audits_find_sorry path-standin
+  ) && { echo "ok path-standin (exit 1)"; passed path-standin; } || failed=1
+fi
+# Review F13 of 2026-12-18: a lakefile.toml beside the spec, whose library reads the imports from a folder where the lemma
+# the theorem cites is proved, made statechart run Lake there: audit exited 0 for a theorem resting on a sorry, and the
+# verdict was reused once the lakefile was gone. Now audit stops with exit 2, and the later audits find the sorry.
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" nested-lakefile "* ]]; then
+  cp -R "$work/base" "$work/nested-lakefile"
+  (
+    cd "$work/nested-lakefile"
+    export XDG_CACHE_HOME=$work/nested-lakefile.cache
+    D=lean-check/lean/Checks/Discount
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := by sorry\nend Checks.Discount\n' > $D/Lemmas.lean
+    printf 'import Checks.Discount.Model\nimport Checks.Discount.Lemmas\nnamespace Checks.Discount\ntheorem fake_thm : (2 : Nat) + 2 = 4 := helper\nend Checks.Discount\n' > $S
+    "$tool" runner discount >/dev/null
+    mkdir -p alt/Checks/Discount
+    cp $M alt/Checks/Discount/Model.lean
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := rfl\nend Checks.Discount\n' > alt/Checks/Discount/Lemmas.lean
+    printf 'name = "nested"\n\n[[lean_lib]]\nname = "Checks"\nsrcDir = "../../../../alt"\n' > $D/lakefile.toml
+    code=0
+    out=$("$tool" audit discount 2>&1) || code=$?
+    if [ "$code" -ne 2 ] || ! grep -q "statechart would run Lake for $S in .*/$D, not in lean-check/lean" <<<"$out"; then
+      printf '%s\n' "$out" >&2; echo "FAIL nested-lakefile: wanted exit 2 and the run-folder refusal, got exit $code" >&2; exit 1
+    fi
+    rm -rf $D/lakefile.toml $D/.lake $D/lake-manifest.json alt
+    later_audits_find_sorry nested-lakefile
+  ) && { echo "ok nested-lakefile (exit 2, then 1)"; passed nested-lakefile; } || failed=1
+fi
+# Review F16 of 2026-12-18, round 3: the same lakefile, written after lean-check asked where statechart would run Lake
+# and before statechart starts (here at the first elan call, through an elan first on PATH), gave exit 0. With the
+# lakefile removed again once statechart's Lake ran beside the spec ("transient"), the verdict was also stored and
+# reused. statechart now refuses a Lake folder other than lean-check/lean with exit 2, and nothing is kept.
+for mode in stays transient; do
+  name=lakefile-during-run-$mode
+  if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then continue; fi
+  cp -R "$work/base" "$work/$name"
+  (
+    cd "$work/$name"
+    export XDG_CACHE_HOME=$work/$name.cache
+    D=lean-check/lean/Checks/Discount
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := by sorry\nend Checks.Discount\n' > $D/Lemmas.lean
+    printf 'import Checks.Discount.Model\nimport Checks.Discount.Lemmas\nnamespace Checks.Discount\ntheorem fake_thm : (2 : Nat) + 2 = 4 := helper\nend Checks.Discount\n' > $S
+    "$tool" runner discount >/dev/null
+    mkdir -p alt/Checks/Discount
+    cp $M alt/Checks/Discount/Model.lean
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := rfl\nend Checks.Discount\n' > alt/Checks/Discount/Lemmas.lean
+    printf 'name = "nested"\n\n[[lean_lib]]\nname = "Checks"\nsrcDir = "../../../../alt"\n' > "$work/$name.toml"
+    mkdir "$work/$name.bin"
+    printf '#!/bin/sh\necho call >> "%s"\n[ "$(wc -l < "%s")" -eq 1 ] && cp "%s" "%s"\nexec "%s" "$@"\n' \
+      "$work/$name.calls" "$work/$name.calls" "$work/$name.toml" "$PWD/$D/lakefile.toml" "$(command -v elan)" > "$work/$name.bin/elan"
+    chmod +x "$work/$name.bin/elan"
+    watcher=
+    if [ $mode = transient ]; then
+      ( while [ ! -d $D/.lake ] && [ ! -e "$work/$name.stop" ]; do sleep 0.05; done
+        [ -e "$work/$name.stop" ] || { sleep 0.5; rm -f $D/lakefile.toml; } ) </dev/null >/dev/null 2>&1 &
+      watcher=$!
+    fi
+    code=0
+    out=$(PATH="$work/$name.bin:$PATH" "$tool" audit discount 2>&1) || code=$?
+    touch "$work/$name.stop"
+    [ -z "$watcher" ] || wait "$watcher"
+    if [ "$code" -ne 2 ] || ! grep -q "statechart would run Lake in .*/$D for .*/$S, not in .*/lean-check/lean, the Lake package that STATECHART_LEAN_RUN_DIR names" <<<"$out"; then
+      printf '%s\n' "$out" >&2; echo "FAIL $name: wanted exit 2 and statechart's run-folder refusal, got exit $code" >&2; exit 1
+    fi
+    rm -rf $D/lakefile.toml $D/.lake $D/lake-manifest.json alt
+    later_audits_find_sorry $name
+  ) && { echo "ok $name (exit 2, then 1)"; passed "$name"; } || failed=1
+done
+# Review F18 of 2026-12-19, round 4: a lakefile.lean written into lean-check/lean itself during the run (at the first elan
+# call, after lean-check's build and Inspect), whose library reads the lemma from a folder where it is proved: Lake
+# prefers it to lakefile.toml, and audit exited 0. The lakefile checks made before the build now hold after the run too.
+name=lakefile-lean-during-run
+if [ -z "${CASES:-}" ] || [[ " $CASES " == *" $name "* ]]; then
+  cp -R "$work/base" "$work/$name"
+  (
+    cd "$work/$name"
+    export XDG_CACHE_HOME=$work/$name.cache
+    D=lean-check/lean/Checks/Discount
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := by sorry\nend Checks.Discount\n' > $D/Lemmas.lean
+    printf 'import Checks.Discount.Model\nimport Checks.Discount.Lemmas\nnamespace Checks.Discount\ntheorem fake_thm : (2 : Nat) + 2 = 4 := helper\nend Checks.Discount\n' > $S
+    "$tool" runner discount >/dev/null
+    mkdir -p alt/Checks/Discount
+    cp $M alt/Checks/Discount/Model.lean
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := rfl\nend Checks.Discount\n' > alt/Checks/Discount/Lemmas.lean
+    printf 'import Lake\nopen Lake DSL\npackage checks\nlean_lib Checks where\n  srcDir := "../../alt"\n' > "$work/$name.lean"
+    mkdir "$work/$name.bin"
+    printf '#!/bin/sh\necho call >> "%s"\n[ "$(wc -l < "%s")" -eq 1 ] && cp "%s" "%s"\nexec "%s" "$@"\n' \
+      "$work/$name.calls" "$work/$name.calls" "$work/$name.lean" "$PWD/lean-check/lean/lakefile.lean" "$(command -v elan)" > "$work/$name.bin/elan"
+    chmod +x "$work/$name.bin/elan"
+    code=0
+    out=$(PATH="$work/$name.bin:$PATH" "$tool" audit discount 2>&1) || code=$?
+    if [ "$code" -ne 2 ] || ! grep -q "lean-check/lean changed during the audit: .*lean-check/lean/lakefile.lean exists" <<<"$out" \
+      || grep -q '"key": "[0-9a-f]' lean-check/audit/discount/verdicts.json || [ -n "$(ls -A "$XDG_CACHE_HOME/lean-check/audit" 2>/dev/null)" ]; then
+      printf '%s\n' "$out" >&2; echo "FAIL $name: wanted exit 2, the lakefile refusal and nothing kept, got exit $code" >&2; exit 1
+    fi
+    rm -rf lean-check/lean/lakefile.lean alt
+    later_audits_find_sorry $name
+  ) && { echo "ok $name (exit 2, then 1)"; passed "$name"; } || failed=1
+fi
+# Final review F9 of 2026-12-18: lake setup-file names the .olean files statechart reads the imports from. A lake that
+# runs the real one but answers setup-file from another package folder, where the lemma that fake_thm cites is proved,
+# made a clean verdict that the ordinary setup reused (exit 0 at a1f9b0f): through LEAN_SYSROOT beside a link to the real
+# Lean, and first on PATH (exit 0 at cd726dd too).
+for name in sysroot-other-lake path-other-lake; do
+  if [ -n "${CASES:-}" ] && [[ " $CASES " != *" $name "* ]]; then continue; fi
+  cp -R "$work/base" "$work/$name"
+  (
+    cd "$work/$name"
+    export XDG_CACHE_HOME=$work/$name.cache
+    L=lean-check/lean/Checks/Discount
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := by sorry\nend Checks.Discount\n' > $L/Lemmas.lean
+    printf 'import Checks.Discount.Model\nimport Checks.Discount.Lemmas\nnamespace Checks.Discount\ntheorem fake_thm : (2 : Nat) + 2 = 4 := helper\nend Checks.Discount\n' > $S
+    cp -R lean-check/lean "$work/$name.alt"
+    printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := rfl\nend Checks.Discount\n' > "$work/$name.alt/Checks/Discount/Lemmas.lean"
+    (cd "$work/$name.alt" && lake build Checks.Discount.Lemmas Checks.Discount.Model >/dev/null 2>&1)
+    mkdir -p "$work/$name.tc/bin"
+    printf '#!/bin/sh\n[ "$1" = setup-file ] && cd "%s"\nexec "%s/bin/lake" "$@"\n' "$work/$name.alt" "$real_sysroot" > "$work/$name.tc/bin/lake"
+    chmod +x "$work/$name.tc/bin/lake"
+    code=0
+    if [ $name = sysroot-other-lake ]; then
+      ln -s "$real_sysroot/bin/lean" "$work/$name.tc/bin/lean"
+      LEAN_SYSROOT=$work/$name.tc "$tool" audit discount >/dev/null 2>&1 || code=$?
+      [ "$code" -eq 0 ] || { echo "FAIL $name: the audit with the other lake did not pass ($code), so it tests nothing" >&2; exit 1; }
+    else
+      # From PATH, statechart runs the lake beside the Lean that lean --print-prefix names, so the other lake decides
+      # nothing and this audit already reports the sorry.
+      PATH="$work/$name.tc/bin:$PATH" "$tool" audit discount >/dev/null 2>&1 || code=$?
+      [ "$code" -eq 1 ] || { echo "FAIL $name: the audit with the other lake first on PATH exited $code, wanted 1" >&2; exit 1; }
+    fi
+    later_audits_find_sorry $name
+  ) && { echo "ok $name (exit 1)"; passed "$name"; } || failed=1
+done
+# Astra F8 of 2026-12-18: a pin of another Lean beside the spec, added after the audit passed, reused every verdict with
+# exit 0 at 77c082a, from the checkout and from the per-user store.
+case_ pin-after-audit "Unsupported Lean toolchain v4.37.0" "echo leanprover/lean4:v4.37.0 > lean-check/lean/Checks/Discount/lean-toolchain" 2
+case_ pin-after-audit-store "Unsupported Lean toolchain v4.37.0" "echo leanprover/lean4:v4.37.0 > lean-check/lean/Checks/Discount/lean-toolchain; rm -rf lean-check/audit" 2
+# Astra F7 of 2026-12-18: LEAN_GITHASH of v4.37.0 made Lake keep a runner that v4.37.0 built.
+case_ lean-githash "LEAN_GITHASH is set" "export LEAN_GITHASH=8ace68f13a4e75a6379035dc8cb6366221ca8c1d" 2
+case_ inspect-shadow-lean "check: everything holds" 'mkdir -p lean-check/lean/.lake/build/bin && printf "#!/bin/sh
+exit 3
+" > lean-check/lean/.lake/build/bin/lean && chmod +x lean-check/lean/.lake/build/bin/lean' 0
 drain
 
 # Fork regression (project trial, 2026-12-02): a model whose output is an Option of a derived structure passes the
@@ -274,7 +525,7 @@ for pin in 4.37.1; do
     grep -q "check: everything holds" <<<"$out"
     grep -q "Lean: \`v$pin\`" lean-check/audit/half/half_not_negative/report.md || { echo "FAIL $name: the audit did not run on v$pin" >&2; exit 1; }
   ) || failed=1
-  [ "$failed" -eq 0 ] && echo "ok $name (exit 0)"
+  [ "$failed" -eq 0 ] && { echo "ok $name (exit 0)"; passed "$name"; }
 done
 [ "$failed" -eq 0 ] || { echo FAIL >&2; exit 1; }
 echo PASS

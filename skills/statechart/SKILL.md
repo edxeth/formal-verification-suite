@@ -10,7 +10,7 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the 
 
 ## Run
 
-`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
+`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, or Bun 1.4.3 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
 
 ### TLA+ models
 
@@ -35,7 +35,7 @@ Run against a `.lean` file pinned to Lean `v4.37.1`, or a standalone `.lean` fil
 - `--view FILE` applies a plain-English view module to `lemmas.mmd` and `proof.mmd`.
 - `--tactics` shows raw Lean tactic lines inside `proof.mmd` boxes.
 - `--config` applies only to TLA+ specs and exits 2 on `.lean` inputs.
-- Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root (where elan reads its `lean-toolchain`), then a pinned `mise` `http:lean` install of `v4.37.1`. The binary must report exactly `v4.37.1`; any other pin or version exits 2.
+- Lean comes from `LEAN_SYSROOT`, `lean` and `lake` on `PATH`, or a pinned `mise` `http:lean` install of `v4.37.1`, and must be exactly `v4.37.1`: `lean`, and in a Lake package also `lake` and the Lean it builds with. statechart checks the file the OS opens for the path as given. Every pin that applies there, in the file's folder and Lake package as named and as it really lies, as elan resolves them, must name `leanprover/lean4:v4.37.1`; a file only elan's default covers counts as unpinned. Any other version, a pin it cannot read, or a setting that changes which Lean Lake uses or trusts (`LAKE_OVERRIDE_LEAN`, `LEAN`, `LEAN_GITHASH`, `LAKE_HOME`) exits 2 naming the cause. Not asked: the folders a path passes before a link followed by `..`.
 - Runs on a Lake package call `lake setup-file` in place. `lake setup-file` writes the gitignored `.lake/` folder and may create `lake-manifest.json` when the package has none. Copy the Lake package into a temporary folder first so `.lake/` stays out of your checkout.
 
 ## TLA+ workflow
@@ -115,7 +115,7 @@ The compiler enforces three soundness rules:
 
 - Exit `0` means a closed proof that uses at most `propext`, `Classical.choice`, and `Quot.sound`.
 - Exit `1` means an audit finding: `sorry`, a failing step in the target theorem, an open goal, unchecked native code such as `native_decide` or `Lean.ofReduceBool`, or a custom axiom.
-- Exit `2` means invalid arguments, a bad `--view` export or soundness violation, an unsupported Lean pin, a `module`-header file, a missing or ambiguous theorem, or a `checkAxioms` or `checkTree` invariant failure.
+- Exit `2` means invalid arguments, a bad `--view` export or soundness violation, an unsupported Lean pin, a `module`-header file, a missing or ambiguous theorem, a `checkAxioms` or `checkTree` invariant failure, or a runtime that `scripts/statechart` refuses, lacks, or sees fail before statechart decides (the message names the cause). A runtime failure its start-up probe misses keeps the runtime's own code.
 - Exit `130` or `143` means `SIGINT` or `SIGTERM` stopped the run, killed the worker process group, and wrote nothing.
 
 Tactic extraction elaborates package code, so Lean charts explain proofs and do not replace a standalone build or axiom verification gate.

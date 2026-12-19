@@ -182,37 +182,48 @@ const fakeBun = (version: string) => () => {
   const bin = launcherTools();
   fs.writeFileSync(
     path.join(bin, "bun"),
-    `#!/bin/sh\n[ "$1" = --version ] && echo ${version} && exit\necho "$1"\n`,
+    // Fork: the launcher runs bun --config=/dev/null --no-env-file --tsconfig-override=/dev/null on launch.mjs (scripts/statechart),
+    // first as its start-up probe, which names the runtime and ends with 42.
+    `#!/bin/sh\n[ "$STATECHART_LAUNCH_PROBE" = 1 ] && echo "launch-probe: bun ${version}" && exit 42\necho "$4"\n`,
     { mode: 0o755 },
   );
   return bin;
 };
 
-test("the launcher runs statechart.ts on Bun 1.1.5 when PATH has no Node", () => {
+test("the launcher runs statechart.ts on Bun 1.4.3 when PATH has no Node", () => {
   const r = run(path.join(corpus, "Login"), {
     command: [launcher],
-    env: { PATH: fakeBun("1.1.5")() },
+    env: { PATH: fakeBun("1.4.3")() },
   });
   assert.equal(r.stderr, "");
   assert.equal(r.status, 0);
-  assert.equal(r.stdout, `${path.join(here, "../statechart.ts")}\n`);
+  assert.equal(r.stdout, `${path.join(here, "../launch.mjs")}\n`);
 });
 
+// Fork (owner decision of 2026-12-18): no runtime to run on is "cannot check", exit 2 (upstream: 127); Deno is not
+// offered; a node that fails the launcher's start-up probe stops the launcher with node's answer instead of falling back.
 for (const [what, bin] of [
   ["has none", launcherTools],
-  ["has only a node that fails --version", unsetNode],
-  ["has only Bun 1.1.4", fakeBun("1.1.4")],
+  ["has only Bun 1.4.2", fakeBun("1.4.2")],
 ] satisfies [string, () => string][]) {
-  test(`the launcher stops with exit 127 and names only the runtimes when PATH ${what}`, () => {
+  test(`the launcher stops with exit 2 and names only the runtimes when PATH ${what}`, () => {
     const r = run(path.join(corpus, "Login"), { command: [launcher], env: { PATH: bin() } });
-    assert.equal(r.status, 127);
-    assert.equal(
-      r.stderr,
-      "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later.\n",
-    );
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr, "statechart needs Node 22.18 to 22.x, Node 23.6 or later, or Bun 1.4.3 or later.\n");
     assert.deepEqual(r.files, []);
   });
 }
+
+test("the launcher stops with exit 2 and node's answer when PATH has a node that fails the start-up probe", () => {
+  const bin = unsetNode();
+  const r = run(path.join(corpus, "Login"), { command: [launcher], env: { PATH: bin } });
+  assert.equal(r.status, 2);
+  assert.equal(
+    r.stderr,
+    `statechart: the start-up probe of ${path.join(bin, "node")} ended with exit 1, not with 42 and its runtime's name, so the runtime could end the real run before statechart decides. It printed: No version is set for node.; nothing was checked.\n`,
+  );
+  assert.deepEqual(r.files, []);
+});
 
 test("the order of TLC's dump and its state IDs do not change the chart or the report", () => {
   let seed = 7;
