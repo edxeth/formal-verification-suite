@@ -3,17 +3,19 @@ import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   approvalOf, checkManifest, checkSource, checkSources, compareOutputs, type Command, type Difference, duplicateShortNames, exitCode, generateRunner,
   fold, hashLines, isLeanVersion, leanExe, type Manifest, moduleOfPath, type Outcome, outputLines, pathOfModule, SetupError, sha256, shortName,
-  parseLakefile, type Range, type Source, statementHash, SUPPORTED_LEAN, supportedToolchain, type Target,
+  type Range, type Source, statementHash, SUPPORTED_LEAN, supportedToolchain, type Target,
 } from "./core.ts";
+import { type Snapshot, withSnapshot } from "./snapshot.ts";
 
 const SHOWN_DIFFERENCES = 5;
 const root = process.cwd();
-const leanDir = join(root, "lean-check", "lean");
+const liveDir = join(root, "lean-check", "lean");
+const leanFile = (dir: string, file: string) => join(dir, relative(liveDir, join(root, file)));
 const manifestPath = join(root, "lean-check", "manifest.json");
 const here = dirname(fileURLToPath(import.meta.url));
 // Fork (reviews of 2026-12-18): started by launch.mjs, which tells these codes from a runtime's own exit 1 and
@@ -23,6 +25,7 @@ delete process.env.LEAN_CHECK_LAUNCHER;
 // Review F16 of 2026-12-18, round 3: the folder statechart must run Lake in, set for the statechart this file starts
 // (statechartRun) and never read here, so that lean-check's own questions to statechart's setup are not bound by it.
 delete process.env.STATECHART_LEAN_RUN_DIR;
+const commandEnv = { ...process.env };
 const exitAs = (code: number) => (launched && code >= 0 && code <= 2 ? 100 + code : code);
 const statechart = resolve(here, "../../statechart/scripts/statechart");
 const inspector = join(here, "Inspect.lean");
@@ -73,7 +76,7 @@ function run(cmd: Command, who: string, input = "", cwd = root): string {
   const fd = fsDo("open command input", file, () => fs.openSync(file, "r"));
   let res: SpawnSyncReturns<string>;
   try {
-    res = spawnSync(cmd[0], cmd.slice(1), { cwd, stdio: [fd, "pipe", "pipe"], encoding: "utf8", maxBuffer: 1 << 30 });
+    res = spawnSync(cmd[0], cmd.slice(1), { cwd, env: cwd === root ? commandEnv : process.env, stdio: [fd, "pipe", "pipe"], encoding: "utf8", maxBuffer: 1 << 30 });
   } finally {
     fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -94,6 +97,7 @@ function run(cmd: Command, who: string, input = "", cwd = root): string {
 /** What lean-check uses of statechart's Lean mode (statechart/scripts/lean/): its refusals and how it finds Lean. */
 type StatechartLean = {
   REDIRECTING_VARIABLES: readonly string[];
+  checkLeanSetup: (input: { file: string; env: NodeJS.ProcessEnv }) => Promise<{ ok: true } | { ok: false; reason: string }>;
   prepareLean: (input: { file: string }) => Promise<{
     setup: { runDir: string; hasLakefile: boolean };
     toolchain: { lean: string; version: string; lake: string };
@@ -106,8 +110,9 @@ async function loadStatechartLean(): Promise<StatechartLean> {
   const dir = join(dirname(statechart), "lean");
   try {
     const [setup, run] = await Promise.all([import(pathToFileURL(join(dir, "setup.ts")).href), import(pathToFileURL(join(dir, "run.ts")).href)]);
-    if (!Array.isArray(setup.REDIRECTING_VARIABLES) || typeof run.prepareLean !== "function") throw new Error("REDIRECTING_VARIABLES or prepareLean missing");
-    statechartLean = { REDIRECTING_VARIABLES: setup.REDIRECTING_VARIABLES, prepareLean: run.prepareLean };
+    if (!Array.isArray(setup.REDIRECTING_VARIABLES) || typeof setup.checkLeanSetup !== "function" || typeof run.prepareLean !== "function")
+      throw new Error("REDIRECTING_VARIABLES, checkLeanSetup or prepareLean missing");
+    statechartLean = { REDIRECTING_VARIABLES: setup.REDIRECTING_VARIABLES, checkLeanSetup: setup.checkLeanSetup, prepareLean: run.prepareLean };
     return statechartLean;
   } catch (e) {
     throw new SetupError(`load statechart's Lean setup from ${dir}: ${(e as Error).message}`);
@@ -134,7 +139,7 @@ function onPath(cmd: string, dir: string): string {
   }
   throw new SetupError(`find Lean: no ${cmd} on PATH from ${dir}`);
 }
-function requireLean(): string {
+function requireLean(leanDir: string): string {
   // Review F7 of 2026-12-18: LEAN_GITHASH made Lake keep a runner another Lean built. The variables statechart refuses
   // change which Lean Lake uses or which build artifacts it trusts, for lean-check's builds as for statechart's.
   for (const name of (statechartLean as StatechartLean).REDIRECTING_VARIABLES)
@@ -170,11 +175,11 @@ function requireLean(): string {
 }
 
 /** lake build in lean-check/lean; a failed build is a finding, a missing lake a setup error. */
-function lakeBuild(targets: string[], label: string): Item {
+function lakeBuild(leanDir: string, targets: string[], label: string): Item {
   return builtItem(spawnSync("lake", ["build", ...targets], { cwd: leanDir, encoding: "utf8", maxBuffer: 1 << 30 }), targets, label);
 }
 /** lakeBuild that lets other work go on meanwhile: check asks statechart's Lean setup (leanRun) during its first build. */
-function lakeBuildAsync(targets: string[], label: string): Promise<Item> {
+function lakeBuildAsync(leanDir: string, targets: string[], label: string): Promise<Item> {
   return new Promise((done, fail) => {
     const child = spawn("lake", ["build", ...targets], { cwd: leanDir, stdio: ["ignore", "pipe", "pipe"] });
     const out: Buffer[] = [];
@@ -200,7 +205,7 @@ function builtItem(res: { status: number | null; signal: NodeJS.Signals | null; 
 }
 
 type Runner = { module: string; file: string };
-function runnerOf(t: Target): Runner {
+function runnerOf(t: Target, leanDir: string): Runner {
   const lakefile = join(leanDir, "lakefile.toml");
   if (!fs.existsSync(lakefile)) throw new SetupError(`find model runner: lean-check/lean/lakefile.toml not found (lean-check reads lakefile.toml only)`);
   if (fs.existsSync(join(leanDir, "lakefile.lean"))) throw new SetupError(`find model runner: lean-check/lean/lakefile.lean exists; lean-check reads lakefile.toml only, so remove lakefile.lean`);
@@ -210,20 +215,20 @@ function runnerOf(t: Target): Runner {
 }
 
 /** The runner lean-check generates for a target, and whether the file on disk is exactly that. */
-function runnerState(name: string, t: Target): { runner: Runner; text: string; same: boolean } {
-  const runner = runnerOf(t);
+function runnerState(name: string, t: Target, leanDir: string): { runner: Runner; text: string; same: boolean } {
+  const runner = runnerOf(t, leanDir);
   const text = generateRunner(name, t);
-  const p = join(root, runner.file);
+  const p = leanFile(leanDir, runner.file);
   return { runner, text, same: fs.existsSync(p) && readText("read runner", p) === text };
 }
 
 /** Runs the model runner through lake, which builds it first and knows where the build folder is. */
-const runModel = (name: string, t: Target, args: string[], stdin: string, who: string) =>
+const runModel = (leanDir: string, name: string, t: Target, args: string[], stdin: string, who: string) =>
   outputLines(run(["lake", "exe", t.model.runner, ...args], `${name} ${who}`, stdin, leanDir));
 
 /** Builds the model runner itself, so that compare never runs a stale binary. */
-function buildRunner(name: string, t: Target): Item {
-  return lakeBuild([t.model.runner], `${name}: model runner ${t.model.runner} built`);
+function buildRunner(name: string, t: Target, leanDir: string): Item {
+  return lakeBuild(leanDir, [t.model.runner], `${name}: model runner ${t.model.runner} built`);
 }
 
 type Companion = { name: string; expected: string; present: boolean; matches: boolean };
@@ -232,8 +237,8 @@ type LeanTheorem = {
   mentionsModel?: boolean; witness?: ({ needed: false } | ({ needed: true } & Companion)); rejects?: Companion & { wrong: string[] };
 };
 type Facts = {
-  /** The spec's text and leanSources() just before the build Inspect read (set by inspect, not by Inspect.lean). */
-  specText: string; sources: string;
+  /** The spec's text before the build, set by inspect, not by Inspect.lean. */
+  specText: string;
   theorems: LeanTheorem[]; wrongFunctions: string[]; wrongMissing: string[]; unsafe: { name: string; kind: string }[];
   axioms: { name: string; axioms: string[] }[]; json: string[]; csimp: string[];
 };
@@ -244,29 +249,12 @@ function specModule(t: Target): string {
   return mod;
 }
 
-/** SHA-256 of every .lean file of lean-check/lean (path and content), outside hidden folders and the lakefile's buildDir;
-dot-named files (an editor's lock file such as Emacs's .#Spec.lean, often a dangling link) are not sources. */
-function leanSources(): string {
-  const buildDir = parseLakefile(readText("read lakefile", join(leanDir, "lakefile.toml"))).package.buildDir;
-  const parts: string[] = [];
-  const walk = (rel: string) => {
-    for (const e of fsDo("list Lean sources", join(leanDir, rel), () => fs.readdirSync(join(leanDir, rel), { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (!e.name.startsWith(".") && r !== buildDir) walk(r); }
-      else if (e.name.endsWith(".lean") && !e.name.startsWith(".")) parts.push(`${r}\0${sha256(readText("read Lean source", join(leanDir, r)))}`);
-    }
-  };
-  walk("");
-  return sha256(parts.join("\n"));
-}
-
 /** What Lean elaborated for a target: built first, then read by Inspect.lean. */
-function inspect(name: string, t: Target, lean: string): Facts | Item {
+function inspect(name: string, t: Target, lean: string, leanDir: string): Facts | Item {
   const spec = specModule(t);
-  const runner = runnerOf(t);
-  // The Lean sources as they are built and inspected now: audit keys and stores nothing when they move before it ends.
-  const before = { specText: readText("read spec", join(root, t.spec)), sources: leanSources() };
-  const b = lakeBuild([spec, t.model.wrongModule, runner.module, t.model.runner], `${name}: spec, wrong versions and runner build`);
+  const runner = runnerOf(t, leanDir);
+  const specText = readText("read spec", leanFile(leanDir, t.spec));
+  const b = lakeBuild(leanDir, [spec, t.model.wrongModule, runner.module, t.model.runner], `${name}: spec, wrong versions and runner build`);
   if (b.outcome !== "ok") return b;
   if (!fs.existsSync(inspector)) throw new SetupError(`inspect: ${inspector} not found`);
   const mapped = Object.values(t.wrong).map((w) => w.lean);
@@ -289,7 +277,7 @@ function inspect(name: string, t: Target, lean: string): Facts | Item {
   if (dup.length > 0) throw new SetupError(`inspect ${name}: claims share the short name ${dup.join(", ")}; approvals are keyed by short name, so rename one`);
   const dupAll = duplicateShortNames(facts.theorems.map((th) => th.name));
   if (dupAll.length > 0) throw new SetupError(`inspect ${name}: theorems share the short name ${dupAll.join(", ")}; audit verdicts and folders are keyed by short name, so rename one`);
-  return { ...facts, ...before };
+  return { ...facts, specText };
 }
 const isFacts = (x: Facts | Item): x is Facts => "theorems" in x;
 
@@ -317,18 +305,22 @@ function showDiffs(diffs: Difference[], realLabel: string): string {
     .map((d) => `    case ${d.index + 1}: input ${d.input}\n      ${realLabel}: ${d.real}\n      model: ${d.model}`).join("\n");
 }
 
-function compare(name: string, t: Target): Item[] {
-  const rs = runnerState(name, t);
+function compare(name: string, t: Target, inspected?: Snapshot): Item[] {
+  const leanDir = inspected?.dir ?? liveDir;
+  const rs = runnerState(name, t, leanDir);
   if (!rs.same) return [finding(`${name}: ${rs.runner.file} is not the generated runner (run lean-check runner ${name}; edit the model, not the runner)`)];
-  const built = buildRunner(name, t);
-  if (built.outcome !== "ok") return [built];
+  // check already built this exact runner in inspect; standalone compare has not.
+  if (!inspected) {
+    const built = buildRunner(name, t, leanDir);
+    if (built.outcome !== "ok") return [built];
+  }
   const inputs = outputLines(run(t.generator, `${name} generator`));
   if (inputs.length === 0) throw new SetupError(`run ${name} generator: printed no inputs`);
   for (const [i, line] of inputs.entries()) {
     try { JSON.parse(line); } catch { throw new SetupError(`${name} generator: line ${i + 1} is not JSON: ${JSON.stringify(line.slice(0, 200))}`); }
   }
   const stdin = `${inputs.join("\n")}\n`;
-  const modelLines = runModel(name, t, [], stdin, `model runner ${t.model.runner}`);
+  const modelLines = runModel(leanDir, name, t, [], stdin, `model runner ${t.model.runner}`);
   const realLines = outputLines(run(t.real, `${name} real code`, stdin));
   const items: Item[] = [];
   const diffs = compareOutputs(inputs, realLines, modelLines, `${name} real code`, `${name} model`);
@@ -337,7 +329,7 @@ function compare(name: string, t: Target): Item[] {
     : finding(`${name}: model and real code differ on ${diffs.length} of ${inputs.length} cases\n${showDiffs(diffs, "real")}`));
   for (const [wname, w] of Object.entries(t.wrong)) {
     const wrongLines = outputLines(run(w.real, `${name} wrong version ${wname}`, stdin));
-    const leanLines = runModel(name, t, [wname], stdin, `wrong version ${wname} in Lean (${w.lean})`);
+    const leanLines = runModel(leanDir, name, t, [wname], stdin, `wrong version ${wname} in Lean (${w.lean})`);
     const agree = compareOutputs(inputs, wrongLines, leanLines, `${name} wrong version ${wname}`, `${name} wrong version ${wname} in Lean`);
     items.push(agree.length === 0
       ? ok(`wrong version ${wname}: real command and ${shortName(w.lean)} agree on ${inputs.length} cases`)
@@ -489,9 +481,15 @@ type LeanRun = { identity: string } | { refused: string };
  * the --version of the first. refused names why
  * statechart would not run, or why the identity cannot be told.
  */
-async function leanRun(t: Target): Promise<LeanRun> {
+async function leanRun(t: Target, leanDir: string): Promise<LeanRun> {
   try {
-    const p = await (statechartLean as StatechartLean).prepareLean({ file: join(root, t.spec) });
+    // Copying a linked spec loses its real path and any elan override there. Check those pins too.
+    const setup = statechartLean as StatechartLean;
+    const [p, original] = await Promise.all([
+      setup.prepareLean({ file: leanFile(leanDir, t.spec) }),
+      setup.checkLeanSetup({ file: join(root, t.spec), env: process.env }),
+    ]);
+    if (!original.ok) return { refused: original.reason };
     // Review F13 of 2026-12-18: statechart runs Lake in the nearest folder above the spec with a lakefile, and reads the
     // imports from what that package builds. Only lean-check/lean is the package lean-check builds and inspects.
     if (!p.setup.hasLakefile) return { refused: `statechart finds no lakefile above ${t.spec}, so it would not read its imports from lean-check/lean` };
@@ -524,7 +522,7 @@ async function leanRun(t: Target): Promise<LeanRun> {
  * theorem or in a lemma it does not reach, keeps its key. Line numbers outside the theorem and the doc comments of the
  * lemmas it draws are not in the key: a reused report.md or lemmas.mmd can show them as they were.
  */
-function auditKeys(t: Target, f: Facts, specText: string, lean: string): Map<string, string> {
+function auditKeys(t: Target, f: Facts, specText: string, lean: string, leanDir: string): Map<string, string> {
   const lines = outputLines(specText);
   const inside = new Set<number>();
   for (const th of f.theorems) for (let l = th.line; l <= th.endLine; l++) inside.add(l);
@@ -548,12 +546,12 @@ const verdictLine = (dir: string) => (fs.existsSync(join(dir, "report.md")) ? re
  * 21 theorems: 7 s, against 39 s for 8 statechart runs at a time and 133 s for one after another). With one theorem
  * statechart writes its files into --out; with several, one folder each, named by position, and verdicts.json.
  */
-function statechartRun(t: Target, ths: LeanTheorem[], tmp: string): Map<string, AuditRun> {
+function statechartRun(t: Target, ths: LeanTheorem[], tmp: string, leanDir: string): Map<string, AuditRun> {
   const runs = new Map<string, AuditRun>();
   if (ths.length === 0) return runs;
   const out = join(tmp, "out");
   // statechart chooses its Lake folder once, when it starts; it stops with exit 2 when that is not lean-check/lean.
-  const res = spawnSync(statechart, [join(root, t.spec), ...ths.map((th) => th.name), "--out", out], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, env: { ...process.env, STATECHART_LEAN_RUN_DIR: leanDir } });
+  const res = spawnSync(statechart, [leanFile(leanDir, t.spec), ...ths.map((th) => th.name), "--out", out], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, env: { ...process.env, STATECHART_LEAN_RUN_DIR: leanDir } });
   let exits: Record<string, unknown> = {};
   if ((res.status === 0 || res.status === 1) && ths.length > 1) {
     try { exits = JSON.parse(readText("read statechart verdicts", join(out, "verdicts.json"))); } catch (e) { if (e instanceof SetupError) throw e; }
@@ -623,19 +621,38 @@ function store(key: string, from: string, v: Kept) {
   }
 }
 
+/** No result, including a failed build or a cache hit, describes a target whose sources or pins changed. */
+async function recheckInputs(name: string, t: Target, snapshot: Snapshot, results?: Map<string, AuditRun>): Promise<string> {
+  const after = await leanRun(t, snapshot.dir);
+  const problems: string[] = [];
+  if ("refused" in after) problems.push(`statechart's setup refused the spec after the ${results ? "audit" : "build"}: ${after.refused}`);
+  try {
+    runnerOf(t, snapshot.dir);
+    runnerOf(t, liveDir);
+    if (snapshot.changed()) problems.push("Lean sources changed during verification; rerun after saving your edits");
+  } catch (e) {
+    if (!(e instanceof SetupError)) throw e;
+    problems.push(`lean-check/lean changed during the ${results ? "audit" : "build"}: ${e.message}`);
+  }
+  if ("identity" in after && problems.length === 0) return after.identity;
+  // Keep statechart's own diagnostic when its run and the final setup check both failed.
+  if (results) for (const { verdict } of results.values()) if (verdict.verdict === "error") problems.push(verdict.detail);
+  throw new SetupError(`${name}: ${[...new Set(problems)].join("\n")}`);
+}
+
 /**
  * Audits the theorems of the spec module. A theorem whose key is unchanged reuses its verdict from
  * lean-check/audit/TARGET or, in a fresh checkout, from the per-user store (a finding stays a finding; an error is never
  * kept); the others go to statechart together. Before any of that, statechart's own setup checks must accept the spec
  * (leanRun): a refusal is an error (exit 2), and no verdict is reused or kept. leanStarted is leanRun(t), started early.
  */
-async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<LeanRun>): Promise<Item[]> {
+async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<LeanRun>, snapshot: Snapshot): Promise<Item[]> {
   if (!fs.existsSync(statechart)) throw new SetupError(`audit: statechart not found at ${statechart}`);
   const outDir = join(root, "lean-check", "audit", name);
-  const specPath = join(root, t.spec);
+  const leanDir = snapshot.dir;
   const lean = await leanStarted;
   if ("refused" in lean) return [{ outcome: "error", text: `${name}: audit not run, and no verdict reused: ${lean.refused}` }];
-  const keys = auditKeys(t, f, f.specText, lean.identity);
+  const keys = auditKeys(t, f, f.specText, lean.identity, leanDir);
   let stored: Record<string, unknown> = {};
   if (fs.existsSync(join(outDir, "verdicts.json"))) {
     try {
@@ -661,28 +678,8 @@ async function audit(name: string, t: Target, f: Facts, leanStarted: Promise<Lea
   const reused = f.theorems.length - fresh.length;
   const tmp = fsDo("make temporary folder", tmpdir(), () => fs.mkdtempSync(join(tmpdir(), "lean-check-audit-")));
   try {
-    const results = statechartRun(t, fresh, tmp);
-    // Inspect's list can be incomplete even when every theorem has a cached verdict.
-    // Recheck the whole target before restoring or publishing any of its reports.
-    const after = fresh.length > 0 ? await leanRun(t) : lean;
-    const problems: string[] = [];
-    if ("refused" in after) problems.push(`statechart's setup refused the spec after the audit: ${after.refused}`);
-    try {
-      runnerOf(t);
-      const sources = leanSources();
-      if (readText("read spec", specPath) !== f.specText || sources !== f.sources) {
-        problems.push("Lean sources changed during verification; rerun after saving your edits");
-      }
-    } catch (e) {
-      if (!(e instanceof SetupError)) throw e;
-      problems.push(`lean-check/lean changed during the audit: ${e.message}`);
-    }
-    if (problems.length) {
-      // Keep statechart's own diagnostic when its run and the final setup check both failed.
-      for (const { verdict } of results.values()) if (verdict.verdict === "error") problems.push(verdict.detail);
-      throw new SetupError(`${name}: ${[...new Set(problems)].join("\n")}`);
-    }
-    const sameToolchain = "identity" in after && after.identity === lean.identity;
+    const results = statechartRun(t, fresh, tmp, leanDir);
+    const sameToolchain = (await recheckInputs(name, t, snapshot, results)) === lean.identity;
     const names = f.theorems.map((th) => shortName(th.name));
     fsDo("make audit folder", outDir, () => {
       fs.mkdirSync(outDir, { recursive: true });
@@ -724,33 +721,38 @@ function finish(items: Item[], label: string): number {
   return code;
 }
 
-async function check(m: Manifest): Promise<number> {
-  const lean = requireLean();
+async function check(m: Manifest, snapshot: Snapshot): Promise<number> {
+  const lean = requireLean(snapshot.dir);
   // What statechart would run Lean with for each spec, asked while the package builds (statechart's probes take about
   // 0.15 s): every audit waits for its answer before it reuses anything.
-  const leanRuns = new Map(Object.entries(m.targets).map(([name, t]) => [name, leanRun(t)]));
+  const leanRuns = new Map(Object.entries(m.targets).map(([name, t]) => [name, leanRun(t, snapshot.dir)]));
   const all: Item[] = [];
   console.log("lean-check");
-  const b = await lakeBuildAsync([], "Lean package builds");
-  printItems([b]);
+  const b = await lakeBuildAsync(snapshot.dir, [], "Lean package builds");
+  if (b.outcome === "ok") printItems([b]);
   all.push(b);
   for (const [name, t] of Object.entries(m.targets)) {
     console.log(`${name}: ${t.rule}`);
     const items: Item[] = drift(name, t);
-    const f = inspect(name, t, lean);
+    const started = leanRuns.get(name) as Promise<LeanRun>;
+    const f = inspect(name, t, lean, snapshot.dir);
     if (isFacts(f)) {
-      items.push(...compare(name, t), ...factItems(name, t, f), ...(await audit(name, t, f, leanRuns.get(name) as Promise<LeanRun>)));
+      items.push(...compare(name, t, snapshot), ...factItems(name, t, f), ...(await audit(name, t, f, started, snapshot)));
     } else {
+      const initial = await started;
+      if ("refused" in initial) throw new SetupError(`${name}: ${initial.refused}`);
+      await recheckInputs(name, t, snapshot);
       items.push(f, finding(`${name}: Lean did not build or Inspect stopped, so compare, statements and audit did not run`));
     }
     printItems(items);
     all.push(...items);
   }
+  if (b.outcome !== "ok") printItems([b]);
   return finish(all, "check");
 }
 
-function factsOrStop(name: string, t: Target, op: string): Facts {
-  const f = inspect(name, t, requireLean());
+function factsOrStop(name: string, t: Target, op: string, leanDir = liveDir): Facts {
+  const f = inspect(name, t, requireLean(leanDir), leanDir);
   if (!isFacts(f)) throw new SetupError(`${op}: ${f.text}`);
   return f;
 }
@@ -760,6 +762,13 @@ Run from the project root, which holds lean-check/manifest.json.`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
+  if (cmd === "check" || cmd === "audit") {
+    // Relative program paths belong to the original package, not the temporary copy.
+    if (process.env.PATH) process.env.PATH = process.env.PATH.split(":").map(p => resolve(liveDir, p)).join(":");
+    // Lake otherwise appends inherited paths to its package's own search paths.
+    delete process.env.LEAN_PATH;
+    delete process.env.LEAN_SRC_PATH;
+  }
   if (["compare", "statements", "approve", "audit", "check"].includes(cmd)) await loadStatechartLean();
   const args = (n: number, flags: string[] = [], valued: string[] = []) => {
     const pos: string[] = [];
@@ -801,7 +810,7 @@ async function main(argv: string[]): Promise<number> {
     case "runner": {
       const { pos: [name] } = args(1);
       const t = targetOf(loadManifest(), name, "runner");
-      const rs = runnerState(name, t);
+      const rs = runnerState(name, t, liveDir);
       writeText("write runner", join(root, rs.runner.file), rs.text);
       console.log(`wrote ${rs.runner.file}: runs ${t.model.function} and ${Object.keys(t.wrong).length} wrong version(s)`);
       return 0;
@@ -809,7 +818,7 @@ async function main(argv: string[]): Promise<number> {
     case "compare": {
       const { pos: [name] } = args(1);
       const t = targetOf(loadManifest(), name, "compare");
-      requireLean();
+      requireLean(liveDir);
       const items = compare(name, t);
       printItems(items);
       return finish(items, "compare");
@@ -846,14 +855,17 @@ async function main(argv: string[]): Promise<number> {
     case "audit": {
       const { pos: [name] } = args(1);
       const t = targetOf(loadManifest(), name, "audit");
-      const items = await audit(name, t, factsOrStop(name, t, "audit"), leanRun(t));
+      const items = await withSnapshot(liveDir, snapshot =>
+        audit(name, t, factsOrStop(name, t, "audit", snapshot.dir), leanRun(t, snapshot.dir), snapshot));
       printItems(items);
       console.log(`charts and reports: lean-check/audit/${name}/`);
       return finish(items, "audit");
     }
-    case "check":
+    case "check": {
       args(0);
-      return check(loadManifest());
+      const manifest = loadManifest();
+      return withSnapshot(liveDir, snapshot => check(manifest, snapshot));
+    }
     default:
       throw new SetupError(cmd ? `unknown command ${JSON.stringify(cmd)}\n${USAGE}` : USAGE);
   }

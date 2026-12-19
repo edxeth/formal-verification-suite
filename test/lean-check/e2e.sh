@@ -102,6 +102,44 @@ case_ lemma-proved-after-finding "check: everything holds" \
 # Theorem names that differ only in characters a folder name cannot hold (fable review F4): audited, each its own.
 case_ similar-names "check: everything holds" \
   "perl -0pi -e \"s/end Checks.Discount\\n/theorem aux₁_witness : True := trivial\\n\\ntheorem aux₂_witness : (1 : Nat) = 1 := rfl\\n\\ntheorem prime'_witness : True := trivial\\n\\ntheorem prime''_witness : True := trivial\\n\\nend Checks.Discount\\n/\" $S; grep -q \"prime''_witness\" $S" 0
+# Snapshot review F1: a byte-identical link target can change the applicable pin even with all verdicts cached.
+case_ retarget-cached-spec "4.37.0" '
+  mkdir good bad
+  cp "$S" good/Spec.lean
+  cp "$S" bad/Spec.lean
+  cp lean-check/lean/lean-toolchain good/
+  echo leanprover/lean4:v4.37.0 > bad/lean-toolchain
+  ln -sf "$PWD/good/Spec.lean" "$S"
+  export OTHER_SPEC="$PWD/bad/Spec.lean"
+  cat "$repo/test/lean-check/fixtures/isolation/retarget.mjs" >> lean-check/discount/gen.mjs
+' 2
+# F2: a build finding is not a verdict on a different input or an unsupported setup.
+case_ failed-build-edit "Lean sources changed" '
+  cp "$M" good
+  echo "this is not valid Lean syntax" >> "$M"
+  mkdir bin
+  cp "$repo/test/lean-check/fixtures/isolation/restore-model.sh" bin/lake
+  chmod +x bin/lake
+  REAL_LAKE=$(command -v lake)
+  export REAL_LAKE GOOD_MODEL="$PWD/good" LIVE_MODEL="$PWD/$M" PATH="$PWD/bin:$PATH"
+' 2
+case_ failed-build-pin "4.37.0" '
+  echo leanprover/lean4:v4.37.0 > lean-check/lean/Checks/Discount/lean-toolchain
+  echo "this is not valid Lean syntax" >> "$M"
+' 2
+# F3: a quoted name may refer to a real hidden library, not an editor lock.
+case_ hidden-library "check: everything holds" '
+  cp "$repo/test/lean-check/fixtures/isolation/.Hidden.lean" lean-check/lean/
+  printf "\\n[[lean_lib]]\\nname = \"«.Hidden»\"\\n" >> "$LK"
+  { echo "import «.Hidden»"; cat "$S"; } > with-hidden
+  mv with-hidden "$S"
+' 0
+# The generator edits the working model. The real runner restores it after Lake has run the model.
+case_ model-edit-undo "check: everything holds" '
+  cp "$repo/test/lean-check/fixtures/edit-model.mjs" .
+  printf "\\nprocess.argv[2] = \"edit\"; await import(\"../../edit-model.mjs\");\\n" >> lean-check/discount/gen.mjs
+  printf "\\nif (!name) await import(\"../../edit-model.mjs\");\\n" >> lean-check/discount/real.ts
+' 0
 case_ theorem-after-inspect "Lean sources changed" \
   'cat "$repo/test/lean-check/fixtures/add-theorem.mjs" >> lean-check/discount/gen.mjs' 2
 case_ changed-source "source lines src/discount.ts:4-10 changed since pin" \
@@ -413,21 +451,32 @@ for mode in stays transient; do
     mkdir -p alt/Checks/Discount
     cp $M alt/Checks/Discount/Model.lean
     printf 'namespace Checks.Discount\ntheorem helper : (2 : Nat) + 2 = 4 := rfl\nend Checks.Discount\n' > alt/Checks/Discount/Lemmas.lean
-    printf 'name = "nested"\n\n[[lean_lib]]\nname = "Checks"\nsrcDir = "../../../../alt"\n' > "$work/$name.toml"
+    printf 'name = "nested"\n\n[[lean_lib]]\nname = "Checks"\nsrcDir = "%s/alt"\n' "$PWD" > "$work/$name.toml"
     mkdir "$work/$name.bin"
-    printf '#!/bin/sh\necho call >> "%s"\n[ "$(wc -l < "%s")" -eq 1 ] && cp "%s" "%s"\nexec "%s" "$@"\n' \
-      "$work/$name.calls" "$work/$name.calls" "$work/$name.toml" "$PWD/$D/lakefile.toml" "$(command -v elan)" > "$work/$name.bin/elan"
+    # Inject into the package Lake actually uses. Each setup picks its folder before asking elan in the spec folder.
+    REAL_ELAN=$(command -v elan)
+    export REAL_ELAN INJECT="$work/$name" MODE="$mode" LIVE_SPEC_DIR="$PWD/$D"
+    cat > "$work/$name.bin/elan" <<'SH'
+#!/bin/sh
+set -eu
+case "$PWD" in
+  */lean-check/lean/Checks/Discount)
+    if [ "$PWD" = "$LIVE_SPEC_DIR" ]; then exec "$REAL_ELAN" "$@"; fi
+    if [ ! -e "$INJECT.injected" ]; then
+      cp "$INJECT.toml" lakefile.toml
+      touch "$INJECT.injected"
+    elif [ "$MODE" = transient ] && [ -f lakefile.toml ]; then
+      rm lakefile.toml
+      touch "$INJECT.removed"
+    fi ;;
+esac
+exec "$REAL_ELAN" "$@"
+SH
     chmod +x "$work/$name.bin/elan"
-    watcher=
-    if [ $mode = transient ]; then
-      ( while [ ! -d $D/.lake ] && [ ! -e "$work/$name.stop" ]; do sleep 0.05; done
-        [ -e "$work/$name.stop" ] || { sleep 0.5; rm -f $D/lakefile.toml; } ) </dev/null >/dev/null 2>&1 &
-      watcher=$!
-    fi
     code=0
     out=$(PATH="$work/$name.bin:$PATH" "$tool" audit discount 2>&1) || code=$?
-    touch "$work/$name.stop"
-    [ -z "$watcher" ] || wait "$watcher"
+    test -f "$work/$name.injected" || exit 1
+    [ "$mode" != transient ] || test -f "$work/$name.removed" || exit 1
     if [ "$code" -ne 2 ] || ! grep -q "statechart would run Lake in .*/$D for .*/$S, not in .*/lean-check/lean, the Lake package that STATECHART_LEAN_RUN_DIR names" <<<"$out"; then
       printf '%s\n' "$out" >&2; echo "FAIL $name: wanted exit 2 and statechart's run-folder refusal, got exit $code" >&2; exit 1
     fi

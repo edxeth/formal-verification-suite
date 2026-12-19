@@ -17,7 +17,7 @@ Pick a function when a wrong result would be expensive, tests would likely miss 
 
 ## Before you start
 
-- Lean `v4.37.1`, installed with elan: `lean-check/lean/lean-toolchain` names it (`leanprover/lean4:v4.37.1`), and the tool runs `lean` and `lake` only in `lean-check/lean`. When a pin there names another version, `lake` or the Lean it builds with reports one, or a setting changes which Lean Lake uses, the tool stops with exit 2 naming the cause. When the toolchain is missing, stop and tell the owner: "lean-check needs Lean v4.37.1 (elan toolchain install leanprover/lean4:v4.37.1)". Installing it is the owner's decision. A Lean upgrade can change how Lean prints a statement: an approved claim then shows "changed after approval" and needs the owner's approval again.
+- Lean `v4.37.1`, installed with elan: `lean-check/lean/lean-toolchain` names it (`leanprover/lean4:v4.37.1`), and the tool runs `lean` and `lake` in `lean-check/lean` (a private copy for `check` and `audit`). When a pin there names another version, `lake` or the Lean it builds with reports one, or a setting changes which Lean Lake uses, the tool stops with exit 2 naming the cause. When the toolchain is missing, stop and tell the owner: "lean-check needs Lean v4.37.1 (elan toolchain install leanprover/lean4:v4.37.1)". Installing it is the owner's decision. A Lean upgrade can change how Lean prints a statement: an approved claim then shows "changed after approval" and needs the owner's approval again.
 - The `statechart` skill must sit beside this one (`<skills>/statechart`): `audit` runs its Lean mode.
 
 ## Steps

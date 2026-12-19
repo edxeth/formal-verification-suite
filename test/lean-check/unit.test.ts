@@ -4,6 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
+import { withSnapshot } from "../../skills/lean-check/scripts/snapshot.ts";
 import { generated, printed } from "./fixtures/exact-json/input.mjs";
 import { deep, quadratic, surrogates } from "./fixtures/exact-json/cases.mjs";
 import {
@@ -538,6 +539,26 @@ describe("lakefile.toml (leanExe and the keys lean-check reads)", () => {
   });
 });
 
+test("a private Lean input stays byte-identical across in-place edits and Undo, including linked sources", async () => {
+  const bytes = fc.array(fc.integer({ min: 0, max: 255 }));
+  await fc.assert(fc.asyncProperty(bytes, bytes, fc.boolean(), async (original, edit, linked) => {
+    const dir = temp();
+    writeFileSync(join(dir, "lakefile.toml"), 'name = "x"\n');
+    const path = join(dir, "M.lean");
+    if (linked) symlinkSync(join(dir, "target"), path);
+    const before = Buffer.from(original);
+    const during = Buffer.concat([before, Buffer.from([0, ...edit])]);
+    writeFileSync(path, before);
+    await withSnapshot(dir, async snapshot => {
+      writeFileSync(path, during);
+      expect(readFileSync(join(snapshot.dir, "M.lean"))).toEqual(before);
+      expect(snapshot.changed()).toBe(true);
+      writeFileSync(path, before);
+      expect(snapshot.changed()).toBe(false);
+    });
+  }));
+});
+
 // ---- end to end, with stand-in project commands, a stand-in lean and lake, and a stand-in statechart.
 // The stand-in lake answers `lake env lean --run Inspect.lean ...` with lean-check/lean/inspect.json, written here
 // in the shape Inspect.lean prints for a real claim with a derived, matching companion (no `True` companions).
@@ -585,6 +606,11 @@ function project(): Project {
 base=$(dirname "$0")/../../..
 spec=$1; shift; ths=; while [ "$1" != --out ]; do ths="$ths $1"; shift; done; out=$2
 echo call >> "$base/statechart-calls"
+if [ -f "$base/edit-undo" ]; then
+  live="$base/proj/lean-check/lean/N/S.lean"
+  cp "$live" "$base/initial"
+  echo '-- sorry' >> "$live"
+fi
 if [ -f "$base/statechart-error" ]; then printf 'boom\\n\\nUsage: statechart ...\\n' >&2; for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "  usage line $i" >&2; done; exit 2; fi
 if [ -f "$base/statechart-touch" ]; then echo "-- edited during the audit" >> "$(dirname "$spec")/Other.lean"; fi
 if [ -f "$base/statechart-touch-lake" ]; then echo "# edited during the audit" >> "$base/bin/lake"; fi
@@ -600,6 +626,7 @@ for th in $ths; do
   else printf '# %s\\n\\nClean.\\n' "$th" > "$d/report.md"; e=0; fi
   exits="$exits\\"$th\\": $e, "
 done
+if [ -f "$base/edit-undo" ]; then mv "$base/initial" "$live"; fi
 [ "$n" -eq 1 ] || printf '{%s"": 0}\\n' "$exits" > "$out/verdicts.json"
 exit $code
 `, 0o755);
@@ -615,7 +642,7 @@ exit $code
     "case \"$1\" in",
     "  --version) echo \"Lake version 5.0.0 (Lean version $v)\" ;;",
     // A build writes the spec module's Lake trace, whose depHash stands for the spec and its imports (here: N/S.lean).
-    "  build) if [ -f BUILD_FAIL ]; then echo 'error: Spec.lean:3:2: type mismatch'; exit 1; fi",
+    `  build) pwd > "$TEST_BASE/build-dir"; if [ -f "$TEST_BASE/proj/lean-check/lean/BUILD_FAIL" ]; then echo 'error: Spec.lean:3:2: type mismatch'; exit 1; fi`,
     "         mkdir -p .lake/build/lib/lean/N; printf '{\"depHash\": \"%s\"}' \"$(cksum < N/S.lean | cut -d' ' -f1)\" > .lake/build/lib/lean/N/S.trace ;;",
     // lake query MOD:olean prints where Lake keeps the module's .olean (the trace lies beside it).
     "  query) m=${2%:olean}; echo \"$PWD/.lake/build/lib/lean/$(echo \"$m\" | tr . /).olean\" ;;",
@@ -623,9 +650,9 @@ exit $code
     // (../bin/lake-lean names another one; ../bin/lake-env-fail stands for a Lake that finds none).
     "  --dir) if [ -f \"$(dirname \"$0\")/lake-env-fail\" ]; then echo 'error: could not detect a Lean installation' >&2; exit 1; fi",
     "         echo \"LEAN=$(cat \"$(dirname \"$0\")/lake-lean\" 2>/dev/null || echo \"$(dirname \"$0\")/lean\")\" ;;",
-    "  env) cat inspect.json; if [ -f after-inspect ]; then cat after-inspect >> N/S.lean; fi ;;",
+    '  env) d="$TEST_BASE/proj/lean-check/lean"; cat "$d/inspect.json"; if [ -f "$d/after-inspect" ]; then cat "$d/after-inspect" >> "$d/N/S.lean"; fi ;;',
     // lake exe RUNNER [WRONG]: the model (factor in ./factor, default 2) or a wrong version's Lean function (./factor-WRONG).
-    "  exe) shift; shift; if [ -f MODEL_BAD ]; then cat >/dev/null; for i in 1 2 3 4 5 6 7; do echo '{nope'; done; exit 0; fi",
+    "  exe) shift; shift; cd \"$TEST_BASE/proj/lean-check/lean\" || exit 1; if [ -f MODEL_BAD ]; then cat >/dev/null; for i in 1 2 3 4 5 6 7; do echo '{nope'; done; exit 0; fi",
     "       f=factor${1:+-$1}; k=$(cat \"$f\" 2>/dev/null || echo 2); exec node ../../runner.mjs \"$k\" ;;",
     "esac", ""].join("\n"), 0o755);
   const dir = join(base, "proj");
@@ -646,7 +673,7 @@ exit $code
     generator: ["node", "gen.mjs"], real: ["node", "runner.mjs", "2"], wrong: { triple: { real: ["node", "runner.mjs", "3"], lean: "N.Wrong.triple" } }, approved: {},
   } } }, null, 2));
   const runWith = (extra: Record<string, string | undefined>, ...args: string[]): Run => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(base, "cache") };
+    const env: NodeJS.ProcessEnv = { ...process.env, TEST_BASE: base, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(base, "cache") };
     for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete env[k]; else env[k] = v; }
     const r = spawnSync(join(base, "skills/lean-check/scripts/lean-check"), args, { cwd: dir, encoding: "utf8", env });
     return { code: r.status ?? -1, out: r.stdout + r.stderr };
@@ -893,6 +920,17 @@ describe("check (end to end with stand-ins)", () => {
       }
     }
 
+    for (const args of [["audit", "f"], ["check"]]) {
+      test(`${args[0]} uses the inspected spec during an edit undone before the final comparison`, SPAWNS, () => {
+        const p = ready();
+        writeFileSync(join(p.base, "edit-undo"), "");
+        const r = p.run(...args);
+        expect(r.code, r.out).toBe(0);
+        expect(p.runs()).toBe(3);
+        expect(p.run(...args).out).toContain("3 of 3 verdicts reused");
+      });
+    }
+
     test("a final setup refusal publishes neither fresh nor restored reports after a source edit", SPAWNS, () => {
       const p = audited();
       rmSync(join(p.dir, "lean-check/audit"), { recursive: true });
@@ -905,6 +943,35 @@ describe("check (end to end with stand-ins)", () => {
       expect(r.out).toContain("statechart's setup refused");
       expect(r.out).not.toContain("verdicts reused");
       expect(existsSync(join(p.dir, "lean-check/audit"))).toBe(false);
+    });
+
+    test("an audit cannot share build outputs outside the private package", SPAWNS, () => {
+      const p = ready();
+      const file = "lean-check/lean/lakefile.toml";
+      const lake = readFileSync(join(p.dir, file), "utf8");
+      for (const build of ["../out", join(p.dir, "out")]) {
+        p.write(file, `buildDir = "${build}"\n${lake}`);
+        const r = p.run("audit", "f");
+        expect(r.code, r.out).toBe(2);
+        expect(r.out).toContain(build);
+      }
+      p.write(file, `buildDir = "./out/"\n${lake}`);
+      const r = p.run("audit", "f");
+      expect(r.code, r.out).toBe(0);
+    });
+
+    test("copying a linked spec does not bypass the toolchain pin at its real path", SPAWNS, () => {
+      const p = ready();
+      const named = join(p.dir, "lean-check/lean/N/S.lean");
+      const linked = join(p.base, "linked/S.lean");
+      cpSync(named, linked);
+      writeFileSync(join(p.base, "linked/lean-toolchain"), "leanprover/lean4:v4.37.0\n");
+      rmSync(named);
+      symlinkSync(linked, named);
+      const r = p.run("check");
+      expect(r.code, r.out).toBe(2);
+      expect(r.out).toContain("4.37.0");
+      expect(p.runs()).toBe(0);
     });
 
     test("a cached check refuses an edit that prevents the final source comparison", SPAWNS, () => {
@@ -1179,6 +1246,13 @@ describe("check (end to end with stand-ins)", () => {
     expect(p.runs()).toBe(3);
   });
 
+  function expectPrivatePackage(p: Project) {
+    const dir = readFileSync(join(p.base, "build-dir"), "utf8").trim();
+    expect(dir).not.toBe(join(p.dir, "lean-check/lean"));
+    expect(readFileSync(join(p.base, "statechart-run-dir"), "utf8")).toBe(`${dir}\n`);
+    expect(existsSync(dir)).toBe(false);
+  }
+
   // Review F16 of 2026-12-18, round 3: lean-check asked statechart's setup for its Lake folder before and after the run,
   // not for the run: a lakefile that appeared meanwhile gave exit 0. statechart is now told the folder (it refuses
   // another; statechart-fork.test.mjs), and a refusal when lean-check asks again after the run is exit 2.
@@ -1188,8 +1262,7 @@ describe("check (end to end with stand-ins)", () => {
     writeFileSync(join(p.base, "statechart-touch-lakefile"), "");
     for (const args of [["audit", "f"], ["check"]]) {
       expect(p.run(...args), args.join(" ")).toMatchObject({ code: 2, out: expect.stringContaining("statechart's setup refused the spec after the audit: statechart would run Lake for lean-check/lean/N/S.lean in ") });
-      expect(readFileSync(join(p.base, "statechart-run-dir"), "utf8")).toBe(`${join(p.dir, "lean-check/lean")}\n`);
-      rmSync(join(p.dir, "lean-check/lean/N/lakefile.toml"));
+      expectPrivatePackage(p);
     }
     expect(p.runs()).toBe(6);
     rmSync(join(p.base, "statechart-touch-lakefile"));
@@ -1229,7 +1302,7 @@ describe("check (end to end with stand-ins)", () => {
     const p = ready();
     const r = p.runWith({ STATECHART_LEAN_RUN_DIR: join(p.base, "elsewhere") }, "audit", "f");
     expect(r.code, r.out).toBe(0);
-    expect(readFileSync(join(p.base, "statechart-run-dir"), "utf8")).toBe(`${join(p.dir, "lean-check/lean")}\n`);
+    expectPrivatePackage(p);
   });
 
   // Fable review F3: two theorems of the spec with one short name showed one verdict (a sorry one as clean).
