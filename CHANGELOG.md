@@ -5,17 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### New Features
+
+- **Lean v4.37.1**: lean-check and statechart's Lean mode run Lean `v4.37.1`, now the one supported version. See [skills/lean-check/SKILL.md](skills/lean-check/SKILL.md).
+
 ### Breaking Changes
 
-- **Runtimes**: `scripts/statechart` and `scripts/lean-check` run on Node (22.18 to 22.x, 23.6 or later) or Bun 1.4.3 or later; Deno is no longer offered. A `node` that fails to start, a `BUN_*` variable other than `BUN_INSTALL` or `BUN_OPTIONS=--no-env-file`, a `NODE_OPTIONS` entry outside a short list, or an argument such as `--env-file` stops the tool with exit 2. With no usable runtime the exit is 2 (it was 127). Use Node, or Bun 1.4.3 or later, and unset the setting or argument the message names. Refs: `6f9bf21`
-- **Lean v4.37.1 only**: lean-check and statechart's Lean mode now run only Lean `v4.37.1`. A project whose `lean-check/lean/lean-toolchain` names `v4.37.0` or `v4.36.0` stops with exit 2 until it writes `leanprover/lean4:v4.37.1`. Refs: `a205168`
-- **Older part ledgers** can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
-- **Missing replay tests** now block every audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
+- lean-check and statechart's Lean mode now run only Lean `v4.37.1`. A project whose `lean-check/lean/lean-toolchain` names `v4.37.0` or `v4.36.0` stops with exit 2 until it writes `leanprover/lean4:v4.37.1`.
+- Older implicit-to-explicit part ledgers can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
+- Missing replay tests now block every implicit-to-explicit audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
+
+#### statechart and lean-check run on Node or Bun 1.4.3 or later
+Refs: `6f9bf21`
+
+`scripts/statechart` and `scripts/lean-check` run on Node 22.18 to 22.x, Node 23.6 or later, or Bun 1.4.3 or later. Bun 1.1.5 to 1.4.2 no longer works, and statechart no longer runs on Deno. With no usable runtime, statechart now exits 2 (it was 127).
+
+Each launcher first tests the runtime with the real options and environment. A `node` that fails that start-up test, a `BUN_*` variable other than `BUN_INSTALL` or `BUN_OPTIONS=--no-env-file`, a `NODE_OPTIONS` entry outside a short list, or an argument such as `--env-file` stops the tool with exit 2. A runtime that crashes before the tool gives its result now exits 2, where it could exit 1 and look like a finding.
+
+Use Node, or Bun 1.4.3 or later, and unset the setting or argument the message names.
 
 ### Changed
 
-- Changed the `fv-upkeep` project skill: it no longer edits other repositories and instead ends with a ready-to-paste prompt for each repository that is behind; Lean keeps one supported version, and an approved one becomes elan's default. Refs: `8aaa192`, `cd726dd`
-- **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without loading their full instructions at startup.
+- Changed the `fv-upkeep` project skill: it no longer edits other repositories and instead ends with a ready-to-paste prompt for each repository that is behind; Lean keeps one supported version, and an approved one becomes elan's default.
+- Changed implicit-to-explicit: delegation is optional, with one writer per checkout. The skill names related skills without loading their full instructions at startup.
 
 ### Fixed
 
@@ -111,6 +125,7 @@ Refs: `ce5da75`, `2a74525`, `0f2c7f2`
 
 `ledger set FILE PATH VALUE` edits one part of a ledger. `ledger init` refuses a folder that a site publishes unless you pass `--published`. Every command reports invalid JSON with its line and column.
 
-[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/edxeth/formal-verification-suite/releases/tag/v0.1.0
