@@ -7,13 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking Changes
 
-- **Runtimes**: `scripts/statechart` and `scripts/lean-check` run on Node (22.18 to 22.x, 23.6 or later) or Bun 1.4.3 or later; Deno is no longer offered. A `node` that fails to start, a `BUN_*` variable other than `BUN_INSTALL` or `BUN_OPTIONS=--no-env-file`, a `NODE_OPTIONS` entry outside a short list, or an argument such as `--env-file` stops the tool with exit 2. With no usable runtime the exit is 2 (it was 127). Refs: `6f9bf21`
+- **Runtimes**: `scripts/statechart` and `scripts/lean-check` run on Node (22.18 to 22.x, 23.6 or later) or Bun 1.4.3 or later; Deno is no longer offered. A `node` that fails to start, a `BUN_*` variable other than `BUN_INSTALL` or `BUN_OPTIONS=--no-env-file`, a `NODE_OPTIONS` entry outside a short list, or an argument such as `--env-file` stops the tool with exit 2. With no usable runtime the exit is 2 (it was 127). Use Node, or Bun 1.4.3 or later, and unset the setting or argument the message names. Refs: `6f9bf21`
 - **Lean v4.37.1 only**: lean-check and statechart's Lean mode now run only Lean `v4.37.1`. A project whose `lean-check/lean/lean-toolchain` names `v4.37.0` or `v4.36.0` stops with exit 2 until it writes `leanprover/lean4:v4.37.1`. Refs: `a205168`
 - **Older part ledgers** can no longer be merged. Keep the main ledger and recreate each part with `ledger init PART --from FILE --machine ID`. Recheck the assigned work against the new snapshot before merging. See [Sharing the work](skills/implicit-to-explicit/references/ledger.md#sharing-the-work).
 - **Missing replay tests** now block every audit, including older solo audits. Restore each missing file or correct the `replay` or `attempt.test` path to the test that ran.
 
 ### Changed
 
+- Changed the `fv-upkeep` project skill: it no longer edits other repositories and instead ends with a ready-to-paste prompt for each repository that is behind; Lean keeps one supported version, and an approved one becomes elan's default. Refs: `8aaa192`, `cd726dd`
 - **Implicit to explicit**: delegation is optional, with one writer per checkout. The skill names related skills without loading their full instructions at startup.
 
 ### Fixed
