@@ -5,9 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 ### Breaking Changes
 
-- `lean-check check` and `lean-check audit TARGET` now exit 2 if `buildDir` is absolute or points outside the private package, or if a library or executable name contains `/`. In `lean-check/lean/lakefile.toml`, use a relative build folder such as `out` and plain names. If you maintain a local copy of lean-check, include the new `scripts/snapshot.ts` when updating.
+- `lean-check check` and `lean-check audit TARGET` now exit 2 if `buildDir` is absolute, names the package folder itself or points outside it, or if a library or executable name contains `/`. In `lean-check/lean/lakefile.toml`, use a relative build folder such as `out` and plain names. If you maintain a local copy of lean-check, include the new `scripts/snapshot.ts` when updating.
 
 ### Fixed
 
@@ -140,7 +142,8 @@ Refs: `ce5da75`, `2a74525`, `0f2c7f2`
 
 `ledger set FILE PATH VALUE` edits one part of a ledger. `ledger init` refuses a folder that a site publishes unless you pass `--published`. Every command reports invalid JSON with its line and column.
 
-[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/edxeth/formal-verification-suite/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/edxeth/formal-verification-suite/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/edxeth/formal-verification-suite/releases/tag/v0.1.0
