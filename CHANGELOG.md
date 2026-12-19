@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- `lean-check check` and `lean-check audit TARGET` now exit 2 if `buildDir` is absolute or points outside the private package, or if a library or executable name contains `/`. In `lean-check/lean/lakefile.toml`, use a relative build folder such as `out` and plain names. If you maintain a local copy of lean-check, include the new `scripts/snapshot.ts` when updating.
+
+### Fixed
+
+#### Lean checks use the same sources throughout verification
+Refs: `01db275`, `ce009ad`
+
+Lean-check could report "everything holds" after a theorem was added too late to be checked. A temporary edit could also affect the result even if you undid it before the check finished.
+
+`check` and `audit` now build and verify a private copy of the Lean package. Before reporting a target, they recheck the toolchain pins and compare the files with the copied inputs, even after a failed build or a cache hit. If the files differ or the setup is no longer valid, the command exits 2 without publishing new verdicts for that target. Save your edits and rerun the command.
+
+The clean build added about 1.3 seconds to an unchanged `check` on the example project. Audit verdicts are still reused. See [Lean package layout](skills/lean-check/references/layout.md).
+
 ## [0.3.0] - 2026-12-19
 
 ### New Features
